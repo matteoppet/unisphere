@@ -115,6 +115,21 @@ function classifyAuthReauthError(err) {
     : 'Re-authentication failed. Please verify your password and try again.';
 }
 
+function withDeletionTimeout(promise, ms = 8000, label = 'Cloud operation') {
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`${label} timed out. Please check your connection and try again.`)),
+      ms
+    );
+  });
+  return Promise.race([Promise.resolve(promise), timeoutPromise]).finally(() => {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+  });
+}
+
 export function createDefaultDeletionOps(
   dbInstance,
   firestoreApi = {
@@ -132,45 +147,67 @@ export function createDefaultDeletionOps(
   return {
     async reauthenticate(authUser, password) {
       const credential = EmailAuthProvider.credential(String(authUser.email || '').trim(), password);
-      await reauthenticateWithCredential(authUser, credential);
+      await withDeletionTimeout(
+        reauthenticateWithCredential(authUser, credential),
+        12000,
+        'Password verification'
+      );
     },
     async queryUserSquads(uid) {
       if (!dbInstance || !uid) return [];
-      const snap = await firestoreApi.getDocs(
-        firestoreApi.query(
-          firestoreApi.collection(dbInstance, 'squads'),
-          firestoreApi.where('memberUids', 'array-contains', uid)
-        )
+      const snap = await withDeletionTimeout(
+        firestoreApi.getDocs(
+          firestoreApi.query(
+            firestoreApi.collection(dbInstance, 'squads'),
+            firestoreApi.where('memberUids', 'array-contains', uid)
+          )
+        ),
+        8000,
+        'Query squads'
       );
       return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     },
     async getSquadMembers(squadId) {
       if (!dbInstance || !squadId) return [];
-      const snap = await firestoreApi.getDocs(
-        firestoreApi.collection(dbInstance, 'squads', squadId, 'members')
+      const snap = await withDeletionTimeout(
+        firestoreApi.getDocs(firestoreApi.collection(dbInstance, 'squads', squadId, 'members')),
+        8000,
+        'Load squad members'
       );
       return snap.docs.map((d) => ({ uid: d.id, ...d.data() }));
     },
     async deleteAuthorSquadDocs(squadId, subcollection, uid) {
       if (!dbInstance || !squadId || !uid) return;
-      const snap = await firestoreApi.getDocs(
-        firestoreApi.query(
-          firestoreApi.collection(dbInstance, 'squads', squadId, subcollection),
-          firestoreApi.where('uid', '==', uid)
-        )
+      const snap = await withDeletionTimeout(
+        firestoreApi.getDocs(
+          firestoreApi.query(
+            firestoreApi.collection(dbInstance, 'squads', squadId, subcollection),
+            firestoreApi.where('uid', '==', uid)
+          )
+        ),
+        8000,
+        `Query squad ${subcollection}`
       );
-      for (const d of snap.docs) {
-        await firestoreApi.deleteDoc(d.ref);
-      }
+      await withDeletionTimeout(
+        Promise.all(snap.docs.map((d) => firestoreApi.deleteDoc(d.ref))),
+        8000,
+        `Delete squad ${subcollection}`
+      );
     },
     async deleteSquadMemberDoc(squadId, uid) {
       if (!dbInstance || !squadId || !uid) return;
-      await firestoreApi.deleteDoc(firestoreApi.doc(dbInstance, 'squads', squadId, 'members', uid));
+      await withDeletionTimeout(
+        firestoreApi.deleteDoc(firestoreApi.doc(dbInstance, 'squads', squadId, 'members', uid)),
+        8000,
+        'Delete squad membership'
+      );
     },
     async deleteSquadPresenceDoc(squadId, uid) {
       if (!dbInstance || !squadId || !uid) return;
-      await firestoreApi.deleteDoc(
-        firestoreApi.doc(dbInstance, 'squads', squadId, 'presence', uid)
+      await withDeletionTimeout(
+        firestoreApi.deleteDoc(firestoreApi.doc(dbInstance, 'squads', squadId, 'presence', uid)),
+        8000,
+        'Delete squad presence'
       );
     },
     async updateSquadDoc(squadId, patch) {
@@ -180,62 +217,85 @@ export function createDefaultDeletionOps(
         delete firestorePatch.removeMemberUids;
         firestorePatch.memberUids = firestoreApi.arrayRemove(...patch.removeMemberUids);
       }
-      await firestoreApi.updateDoc(
-        firestoreApi.doc(dbInstance, 'squads', squadId),
-        firestorePatch
+      await withDeletionTimeout(
+        firestoreApi.updateDoc(firestoreApi.doc(dbInstance, 'squads', squadId), firestorePatch),
+        8000,
+        'Update squad membership'
       );
     },
     async deleteAllSubcollectionDocs(squadId, subcollection) {
       if (!dbInstance || !squadId) return;
-      const snap = await firestoreApi.getDocs(
-        firestoreApi.collection(dbInstance, 'squads', squadId, subcollection)
+      const snap = await withDeletionTimeout(
+        firestoreApi.getDocs(firestoreApi.collection(dbInstance, 'squads', squadId, subcollection)),
+        8000,
+        `Load squad ${subcollection}`
       );
-      for (const d of snap.docs) {
-        await firestoreApi.deleteDoc(d.ref);
-      }
+      await withDeletionTimeout(
+        Promise.all(snap.docs.map((d) => firestoreApi.deleteDoc(d.ref))),
+        8000,
+        `Delete squad ${subcollection}`
+      );
     },
     async deleteSquadInvite(code) {
       if (!dbInstance || !code) return;
       const ref = firestoreApi.doc(dbInstance, 'squadInvites', String(code).trim().toUpperCase());
-      const snap = await firestoreApi.getDoc(ref);
+      const snap = await withDeletionTimeout(firestoreApi.getDoc(ref), 8000, 'Check squad invite');
       if (snap.exists()) {
-        await firestoreApi.deleteDoc(ref);
+        await withDeletionTimeout(firestoreApi.deleteDoc(ref), 8000, 'Delete squad invite');
       }
     },
     async deleteSquadDoc(squadId) {
       if (!dbInstance || !squadId) return;
-      await firestoreApi.deleteDoc(firestoreApi.doc(dbInstance, 'squads', squadId));
+      await withDeletionTimeout(
+        firestoreApi.deleteDoc(firestoreApi.doc(dbInstance, 'squads', squadId)),
+        8000,
+        'Delete squad'
+      );
     },
     async deleteFriendshipsForUser(uid) {
       if (!dbInstance || !uid) return;
-      const snap = await firestoreApi.getDocs(
-        firestoreApi.query(
-          firestoreApi.collection(dbInstance, 'friendships'),
-          firestoreApi.where('users', 'array-contains', uid)
-        )
+      const snap = await withDeletionTimeout(
+        firestoreApi.getDocs(
+          firestoreApi.query(
+            firestoreApi.collection(dbInstance, 'friendships'),
+            firestoreApi.where('users', 'array-contains', uid)
+          )
+        ),
+        8000,
+        'Load friendships'
       );
-      for (const d of snap.docs) {
-        await firestoreApi.deleteDoc(d.ref);
-      }
+      await withDeletionTimeout(
+        Promise.all(snap.docs.map((d) => firestoreApi.deleteDoc(d.ref))),
+        8000,
+        'Delete friendships'
+      );
     },
     async deleteFriendLookup(emailHash) {
       if (!dbInstance || !emailHash) return;
       const ref = firestoreApi.doc(dbInstance, 'friendLookups', emailHash);
-      const snap = await firestoreApi.getDoc(ref);
+      const snap = await withDeletionTimeout(firestoreApi.getDoc(ref), 8000, 'Check friend lookup');
       if (snap.exists()) {
-        await firestoreApi.deleteDoc(ref);
+        await withDeletionTimeout(firestoreApi.deleteDoc(ref), 8000, 'Delete friend lookup');
       }
     },
     async deleteFriendProfile(uid) {
       if (!dbInstance || !uid) return;
-      await firestoreApi.deleteDoc(firestoreApi.doc(dbInstance, 'friendProfiles', uid));
+      await withDeletionTimeout(
+        firestoreApi.deleteDoc(firestoreApi.doc(dbInstance, 'friendProfiles', uid)),
+        8000,
+        'Delete friend profile'
+      );
     },
     async deleteUserDoc(docId) {
       if (!dbInstance || !docId) return;
-      await firestoreApi.deleteDoc(firestoreApi.doc(dbInstance, 'users', docId));
+      await withDeletionTimeout(
+        firestoreApi.deleteDoc(firestoreApi.doc(dbInstance, 'users', docId)),
+        8000,
+        'Delete user data'
+      );
     },
     async deleteAuthUser(authUser) {
-      await deleteUser(authUser);
+      await withDeletionTimeout(deleteUser(authUser), 12000, 'Delete auth user');
     },
   };
 }
@@ -335,9 +395,11 @@ export async function deleteCurrentUserAccount({
 
       if (isCreator && !nextCreator) {
         // Solo creator empty squad: delete all subcollection docs + invite BEFORE squad doc
-        for (const sub of ['members', 'presence', 'activities', 'sessions']) {
-          await effectiveOps.deleteAllSubcollectionDocs?.(sq.id, sub);
-        }
+        await Promise.all(
+          ['members', 'presence', 'activities', 'sessions'].map((sub) =>
+            effectiveOps.deleteAllSubcollectionDocs?.(sq.id, sub)
+          )
+        );
         if (sq.code) {
           await effectiveOps.deleteSquadInvite?.(sq.code);
         }
@@ -351,12 +413,14 @@ export async function deleteCurrentUserAccount({
       const resolvedMemberName =
         String(selfMemberDoc?.displayName || selfMemberDoc?.name || displayName || '').trim();
 
-      for (const authorId of authorIdsToDelete) {
-        await effectiveOps.deleteAuthorSquadDocs?.(sq.id, 'activities', authorId);
-        await effectiveOps.deleteAuthorSquadDocs?.(sq.id, 'sessions', authorId);
-      }
-      await effectiveOps.deleteSquadMemberDoc?.(sq.id, uid);
-      await effectiveOps.deleteSquadPresenceDoc?.(sq.id, uid);
+      await Promise.all([
+        ...authorIdsToDelete.flatMap((authorId) => [
+          effectiveOps.deleteAuthorSquadDocs?.(sq.id, 'activities', authorId),
+          effectiveOps.deleteAuthorSquadDocs?.(sq.id, 'sessions', authorId),
+        ]),
+        effectiveOps.deleteSquadMemberDoc?.(sq.id, uid),
+        effectiveOps.deleteSquadPresenceDoc?.(sq.id, uid),
+      ]);
 
       const nowIso = new Date().toISOString();
       const remainingCount = Math.max(
@@ -388,23 +452,19 @@ export async function deleteCurrentUserAccount({
     }
 
     // Phase 4: Delete personal & social graph documents
-    await effectiveOps.deleteFriendshipsForUser?.(uid);
-    if (email && email !== uid) {
-      await effectiveOps.deleteFriendshipsForUser?.(email);
-    }
-    if (legacyEmailId && legacyEmailId !== uid && legacyEmailId !== email) {
-      await effectiveOps.deleteFriendshipsForUser?.(legacyEmailId);
-    }
     const emailHash = await hashEmailForLookup(email);
-    if (emailHash) {
-      await effectiveOps.deleteFriendLookup?.(emailHash);
-    }
-    await effectiveOps.deleteFriendProfile?.(uid);
-    await effectiveOps.deleteUserDoc?.(uid);
-
-    if (legacyEmailId && legacyEmailId !== uid) {
-      await effectiveOps.deleteUserDoc?.(legacyEmailId);
-    }
+    const phase4Deletes = [
+      effectiveOps.deleteFriendshipsForUser?.(uid),
+      ...(email && email !== uid ? [effectiveOps.deleteFriendshipsForUser?.(email)] : []),
+      ...(legacyEmailId && legacyEmailId !== uid && legacyEmailId !== email
+        ? [effectiveOps.deleteFriendshipsForUser?.(legacyEmailId)]
+        : []),
+      ...(emailHash ? [effectiveOps.deleteFriendLookup?.(emailHash)] : []),
+      effectiveOps.deleteFriendProfile?.(uid),
+      effectiveOps.deleteUserDoc?.(uid),
+      ...(legacyEmailId && legacyEmailId !== uid ? [effectiveOps.deleteUserDoc?.(legacyEmailId)] : []),
+    ];
+    await Promise.all(phase4Deletes);
 
     // Phase 5: Delete Firebase Auth user & clear local browser state last
     await effectiveOps.deleteAuthUser(authUser);

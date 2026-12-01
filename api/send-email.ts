@@ -173,6 +173,8 @@ export default async function handler(req: any, res: any) {
 
     const apiKey = String(process.env.RESEND_API_KEY || '')
       .replace(/^["']+|["']+$/g, '')
+      .replace(/^Bearer\s+/i, '')
+      .replace(/[\u0000-\u001F\u007F\u200B-\u200D\uFEFF]/g, '')
       .trim();
 
     if (!apiKey) {
@@ -207,6 +209,7 @@ export default async function handler(req: any, res: any) {
     const textContent = `Your UniSphere verification code is: ${cleanCode}\nThis code will expire in 15 minutes.`;
 
     let lastError: any = null;
+    let isAuthError = false;
     for (const sender of candidateSenders) {
       const result = await resend.emails.send({
         from: sender,
@@ -223,10 +226,21 @@ export default async function handler(req: any, res: any) {
         });
       }
       lastError = (result as any)?.error;
+      const errStatus = Number(lastError?.statusCode || lastError?.status || 0);
+      const errMsg = `${lastError?.name || ''} ${lastError?.message || ''}`;
+      if (
+        errStatus === 401 ||
+        errStatus === 403 ||
+        /api key|unauthorized|invalid_api_key|missing_api_key/i.test(errMsg)
+      ) {
+        isAuthError = true;
+        break;
+      }
     }
 
     return res.status(502).json({
       success: false,
+      ...(isAuthError ? { code: 'EMAIL_PROVIDER_AUTH_ERROR' } : {}),
       error:
         typeof lastError?.message === 'string'
           ? lastError.message

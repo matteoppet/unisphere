@@ -90,6 +90,11 @@
                   <input type="password" id="auth-login-password" autocomplete="current-password" required placeholder="Password" />
                 </div>
                 <div id="auth-login-error" class="field-error" role="alert" hidden></div>
+                <div id="auth-login-resend-wrap" class="auth-resend-row" hidden>
+                  <button type="button" id="btn-resend-verification" class="auth-btn-secondary">
+                    Resend Verification Email
+                  </button>
+                </div>
                 <div class="auth-actions-stack">
                   <button type="submit" class="auth-btn-primary">Sign In</button>
                 </div>
@@ -150,14 +155,9 @@
                   </div>
                 </div>
 
-                <div class="form-row">
-                  <label for="auth-reg-code">6-Digit Verification Code (optional)</label>
-                  <div class="card-toolbar">
-                    <input type="text" id="auth-reg-code" autocomplete="one-time-code" inputmode="numeric" maxlength="6" placeholder="123456" style="max-width: 140px;" />
-                    <button type="button" id="btn-send-otp">Send Email Code</button>
-                  </div>
-                  <span class="field-hint">Optional: verify your university email now, or leave blank to register immediately.</span>
-                </div>
+                <p class="auth-verify-note">
+                  After creating your account, we will send a verification link to your email address. You must verify your email before signing in.
+                </p>
 
                 <div class="form-row auth-legal-row">
                   <label class="checkbox-inline" for="auth-reg-terms">
@@ -192,6 +192,25 @@
           </footer>
         </div>
       </main>
+
+      <dialog id="modal-registration-complete" class="modal-dialog" aria-labelledby="modal-reg-complete-title">
+        <div class="modal-card">
+          <div class="card-header">
+            <h3 id="modal-reg-complete-title">Registration Completed</h3>
+          </div>
+          <p style="margin: 0 0 10px 0; font-size: 14px;">
+            Your UniSphere account for <strong id="reg-complete-email"></strong> has been created.
+          </p>
+          <p class="field-hint" style="margin: 0 0 12px 0;">
+            We sent a verification link to your inbox. Please click the link to verify your email address before signing in (check your spam or junk folder if you do not see it within a minute).
+          </p>
+          <div id="reg-complete-status" class="notice-box" role="status" aria-live="polite" hidden></div>
+          <div class="dialog-actions">
+            <button type="button" id="btn-reg-complete-resend" class="auth-btn-secondary">Resend Verification Email</button>
+            <button type="button" id="btn-reg-complete-signin" class="auth-btn-primary">Go to Sign In</button>
+          </div>
+        </div>
+      </dialog>
     </div>
 
     <script type="module" src="/src/main.js"></script>

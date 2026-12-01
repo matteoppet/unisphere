@@ -374,11 +374,8 @@ describe('Instant Multi-Device Cloud Sync & Mobile-to-PC Log Reconciliation', ()
     assert.equal(fb.isFirebaseConfigured, true);
     assert.ok(fb.db, 'Firestore db instance must be initialized for cloud sync');
     assert.ok(fb.auth, 'Firebase auth instance must be initialized');
-    assert.equal(fb.firebaseConfig.projectId, 'straight-correlate-dh7nb');
-    assert.equal(
-      fb.firebaseConfig.firestoreDatabaseId,
-      'ai-studio-almaacademiclife-7bdc7a09-4da4-40fb-90da-adfb41a72019'
-    );
+    assert.equal(fb.firebaseConfig.projectId, 'unispherelife');
+    assert.equal(fb.firebaseConfig.firestoreDatabaseId, '(default)');
   });
 
   it('preserves unsynced mobile study logs during initial cloud hydration and flags them for immediate push', () => {
@@ -554,11 +551,37 @@ describe('Email Verification Code Dispatch & Fallback Resilience', () => {
     assert.equal(badVerify.success, false);
   });
 
-  it('checks res.emailSent in src/app.js #btn-send-otp handler and never auto-fills or leaks OTP codes in UI', () => {
+  it('enforces Firebase Auth email verification, shows #modal-registration-complete, enables long-polling, hardens /api/send-email, and serializes sync/logout', () => {
     const appSrc = fs.readFileSync(path.join(repoRoot, 'src/app.js'), 'utf8');
+    const loginHtml = fs.readFileSync(path.join(repoRoot, 'pages/login.html'), 'utf8');
+    const fbSrc = fs.readFileSync(path.join(repoRoot, 'src/lib/firebase.js'), 'utf8');
+    const apiSrc = fs.readFileSync(path.join(repoRoot, 'api/send-email.ts'), 'utf8');
+
+    assert.ok(appSrc.includes('sendEmailVerification'), 'src/app.js must import and call sendEmailVerification');
+    assert.ok(appSrc.includes('emailVerified'), 'src/app.js must enforce emailVerified on login and auth state change');
+    assert.ok(appSrc.includes('modal-registration-complete'), 'src/app.js must open #modal-registration-complete');
+    assert.equal(appSrc.includes('fallbackCode'), false, 'src/app.js must never reference fallbackCode');
+
+    assert.ok(loginHtml.includes('id="modal-registration-complete"'), 'pages/login.html must include #modal-registration-complete');
+    assert.ok(loginHtml.includes('id="btn-reg-complete-resend"'), 'pages/login.html must include #btn-reg-complete-resend');
+    assert.ok(loginHtml.includes('id="btn-reg-complete-signin"'), 'pages/login.html must include #btn-reg-complete-signin');
+    assert.ok(loginHtml.includes('id="btn-resend-verification"'), 'pages/login.html must include #btn-resend-verification');
+    assert.equal(loginHtml.includes('id="auth-reg-code"'), false, 'pages/login.html must remove optional #auth-reg-code bypass');
+
     assert.ok(
-      appSrc.includes('res.emailSent') && !appSrc.includes('fallbackCode'),
-      'src/app.js #btn-send-otp handler must check res.emailSent and never auto-fill fallbackCode'
+      fbSrc.includes('experimentalAutoDetectLongPolling: true'),
+      'src/lib/firebase.js must enable experimentalAutoDetectLongPolling for mobile/tablet networks'
+    );
+
+    assert.ok(
+      apiSrc.includes('EMAIL_PROVIDER_AUTH_ERROR') && apiSrc.includes('Bearer\\s+'),
+      'api/send-email.ts must strip accidental Bearer prefixes and break immediately on API key errors'
+    );
+
+    assert.ok(appSrc.includes('isLoggingOut'), 'src/app.js must guard handleLogout with isLoggingOut');
+    assert.ok(
+      appSrc.includes('isPushInFlight') && appSrc.includes('hasQueuedPush'),
+      'src/app.js must serialize pushWorkstationToCloud with a single-flight queue'
     );
   });
 });

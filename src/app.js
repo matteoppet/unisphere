@@ -4,6 +4,7 @@ import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
+  sendEmailVerification,
   sendPasswordResetEmail,
   updateProfile,
 } from 'firebase/auth';
@@ -19,8 +20,8 @@ import {
 } from 'firebase/firestore';
 import {
   getEmailDocId,
-  dispatchVerificationCode,
-  verifyEmailCode,
+  otpDispatchRateLimiter,
+  parseTimestampMs,
   loginRateLimiter,
   sanitizeResourceUrl,
   sanitizeCsvCell,
@@ -428,6 +429,9 @@ export function initApp() {
   // Auth UI state
   let authNotice = null;
   let verificationSentTo = null;
+  let showLoginResendVerification = false;
+  let pendingVerificationCreds = null;
+  let isLoggingOut = false;
   let pendingUndo = null;
   let undoTimer = null;
   let quickNotesDirty = false;
@@ -451,6 +455,11 @@ export function initApp() {
   let activeSyncDocId = null;
   let hasInitialServerSnapshot = false;
   let lastCloudPullMs = 0;
+  let isPushInFlight = false;
+  let hasQueuedPush = false;
+  let lastLocalMutationAt = 0;
+  let lastAppliedRemoteUpdatedAt = 0;
+  let lastHiddenAtMs = 0;
   let isInitialCloudLoading = Boolean(
     isAuthenticated &&
       db &&
@@ -463,6 +472,34 @@ export function initApp() {
   let currentActionNotice = '';
   let statusResetTimer = null;
   const syncClientId = `client-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+  function withTimeout(
+    promise,
+    ms = 8000,
+    timeoutMessage = 'Operation timed out. Please check your connection and try again.'
+  ) {
+    let timer = null;
+    const timeoutPromise = new Promise((_, reject) => {
+      timer = window.setTimeout(() => reject(new Error(timeoutMessage)), ms);
+    });
+    return Promise.race([Promise.resolve(promise), timeoutPromise]).finally(() => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
+    });
+  }
+
+  function mergeRemoteItemsById(localItems = [], remoteItems = []) {
+    const merged = [...(Array.isArray(localItems) ? localItems : [])];
+    const seenIds = new Set(merged.map((item) => item?.id).filter(Boolean));
+    for (const item of Array.isArray(remoteItems) ? remoteItems : []) {
+      if (item && (!item.id || !seenIds.has(item.id))) {
+        if (item.id) seenIds.add(item.id);
+        merged.push(item);
+      }
+    }
+    return merged;
+  }
 
   // --- Helpers ---
   function getSyncedLogIds() {
@@ -567,16 +604,33 @@ export function initApp() {
   }
 
   async function fetchFreshUserDoc(userRef) {
-    try {
-      return await getDocFromServer(userRef);
-    } catch {
-      return await getDoc(userRef);
-    }
+    return await withTimeout(getDocFromServer(userRef), 6000, 'Cloud pull timed out.');
   }
 
   function applyRemoteWorkspaceData(data, targetEmail, { isInitialHydration = false } = {}) {
     if (!data) return false;
     if (!isInitialHydration && data.updatedBy === syncClientId) return false;
+
+    const remoteUpdatedMs = parseTimestampMs(data.updatedAt);
+    if (
+      !isInitialHydration &&
+      (isPushInFlight || hasQueuedPush) &&
+      remoteUpdatedMs > 0 &&
+      remoteUpdatedMs < lastLocalMutationAt
+    ) {
+      return false;
+    }
+    if (
+      !isInitialHydration &&
+      remoteUpdatedMs > 0 &&
+      lastAppliedRemoteUpdatedAt > 0 &&
+      remoteUpdatedMs < lastAppliedRemoteUpdatedAt
+    ) {
+      return false;
+    }
+    if (remoteUpdatedMs > 0) {
+      lastAppliedRemoteUpdatedAt = Math.max(lastAppliedRemoteUpdatedAt, remoteUpdatedMs);
+    }
 
     const pendingSync = hasPendingLocalSync();
     let shouldPushMergedToCloud = false;
@@ -638,7 +692,13 @@ export function initApp() {
     };
 
     saveToLocalStorage();
-    void syncUserSquadTelemetry();
+    if (
+      squads.length > 0 ||
+      (Array.isArray(profile.squadIds) && profile.squadIds.length > 0) ||
+      Boolean(activeSquadId)
+    ) {
+      void syncUserSquadTelemetry();
+    }
     populateCurrentPageData();
 
     if (shouldPushMergedToCloud) {
@@ -689,6 +749,7 @@ export function initApp() {
   }
 
   async function pushWorkstationToCloud() {
+    lastLocalMutationAt = Date.now();
     setPendingLocalSync(true);
     saveToLocalStorage();
     const targetEmail = sessionEmail || profile.email;
@@ -700,6 +761,13 @@ export function initApp() {
       return;
     }
 
+    if (isPushInFlight) {
+      hasQueuedPush = true;
+      return;
+    }
+
+    isPushInFlight = true;
+    hasQueuedPush = false;
     cloudSyncState = 'syncing';
     renderSyncStatus();
     try {
@@ -724,29 +792,36 @@ export function initApp() {
               studyLogs = mergedLogs;
             }
 
-            const isDefaultStarterState =
-              courses.length === 0 &&
-              Array.isArray(existingData?.courses) &&
-              existingData.courses.length > 0;
-            if (isDefaultStarterState) {
-              profile = sanitizeUserProfile(existingData, profile, targetEmail);
-              courses = sanitizeCourseList(existingData.courses);
-              if (Array.isArray(existingData.assignments)) {
-                assignments = sanitizeAssignmentList(existingData.assignments);
-              }
-              if (
-                checklist.length === 0 &&
-                (Array.isArray(existingData.checklist) || typeof existingData.checklist === 'string')
-              ) {
-                checklist = normalizeGoalsList(existingData.checklist);
-              }
-              saveToLocalStorage();
-              populateCurrentPageData();
+            if (Array.isArray(existingData?.courses) && existingData.courses.length > 0) {
+              courses = mergeRemoteItemsById(courses, sanitizeCourseList(existingData.courses));
             }
+            if (Array.isArray(existingData?.assignments) && existingData.assignments.length > 0) {
+              assignments = mergeRemoteItemsById(
+                assignments,
+                sanitizeAssignmentList(existingData.assignments)
+              );
+            }
+            if (Array.isArray(existingData?.checklist) || typeof existingData?.checklist === 'string') {
+              checklist = mergeRemoteItemsById(
+                normalizeGoalsList(checklist),
+                normalizeGoalsList(existingData.checklist)
+              );
+            }
+            if (Array.isArray(existingData?.resourceLinks) && existingData.resourceLinks.length > 0) {
+              resourceLinks = mergeRemoteItemsById(
+                resourceLinks,
+                sanitizeResourceLinksList(existingData.resourceLinks)
+              );
+            }
+
+            profile = sanitizeUserProfile(existingData, profile, targetEmail);
+            saveToLocalStorage();
+            populateCurrentPageData();
           }
         } catch {}
       }
 
+      const writeTimestamp = Date.now();
       const payload = stripUndefinedDeep({
         name: profile.name || '',
         studentId: profile.studentId || '',
@@ -777,11 +852,12 @@ export function initApp() {
         minutesStudiedThisWeek: Math.min(10080, Math.max(0, Number(profile.minutesStudiedThisWeek) || 0)),
         tasksCompletedThisWeek: profile.tasksCompletedThisWeek ?? 0,
         lastActiveDate: profile.lastActiveDate || null,
-        updatedAt: Date.now(),
+        updatedAt: writeTimestamp,
         updatedBy: syncClientId,
       });
 
-      await setDoc(userRef, payload, { merge: true });
+      await withTimeout(setDoc(userRef, payload, { merge: true }), 8000, 'Cloud sync write timed out.');
+      lastAppliedRemoteUpdatedAt = Math.max(lastAppliedRemoteUpdatedAt, writeTimestamp);
       const friendProfile = buildFriendProfilePayload({
         uid: docId,
         profile,
@@ -790,18 +866,26 @@ export function initApp() {
         assignments,
       });
       void syncFriendProfileAndLookup({ uid: docId, email: targetEmail, friendProfile });
-      setPendingLocalSync(false);
+      if (!hasQueuedPush) {
+        setPendingLocalSync(false);
+        cloudSyncState = 'synced';
+      }
       saveSyncedLogIds(studyLogs);
-      cloudSyncState = 'synced';
       renderSyncStatus();
     } catch (err) {
       console.warn('Cloud sync push notice:', err);
       cloudSyncState = 'error';
       renderSyncStatus();
+    } finally {
+      isPushInFlight = false;
+      if (hasQueuedPush) {
+        hasQueuedPush = false;
+        void pushWorkstationToCloud();
+      }
     }
   }
 
-  function setupRealtimeFirestoreSync(forceResubscribe = false) {
+  function setupRealtimeFirestoreSync(forceResubscribe = false, { skipInitialPull = false } = {}) {
     const targetEmail = sessionEmail || profile.email;
     const docId = getActiveAuthUid();
     if (!isAuthenticated || !targetEmail || !db || !docId) {
@@ -811,8 +895,12 @@ export function initApp() {
       }
       activeSyncDocId = null;
       isInitialCloudLoading = false;
-      cloudSyncState = db ? 'synced' : 'local';
-      setStatus('Ready', 0);
+      cloudSyncState = isAuthenticated && targetEmail && db ? 'syncing' : db ? 'synced' : 'local';
+      if (isAuthenticated && targetEmail && db) {
+        renderSyncStatus();
+      } else {
+        setStatus('Ready', 0);
+      }
       return;
     }
 
@@ -827,13 +915,14 @@ export function initApp() {
 
     activeSyncDocId = docId;
     const userRef = doc(db, 'users', docId);
-    hasInitialServerSnapshot = false;
+    hasInitialServerSnapshot = Boolean(skipInitialPull);
     isInitialCloudLoading =
+      !skipInitialPull &&
       courses.length === 0 &&
       studyLogs.length === 0 &&
       checklist.length === 0 &&
       resourceLinks.length === 0;
-    cloudSyncState = 'syncing';
+    cloudSyncState = skipInitialPull ? (hasPendingLocalSync() ? 'pending' : 'synced') : 'syncing';
 
     userSnapshotUnsub = onSnapshot(
       userRef,
@@ -863,7 +952,9 @@ export function initApp() {
       }
     );
 
-    void pullWorkstationFromCloud({ force: true });
+    if (!skipInitialPull) {
+      void pullWorkstationFromCloud({ force: true });
+    }
     setStatus('Ready', 0);
   }
 
@@ -962,44 +1053,56 @@ export function initApp() {
   }
 
   async function handleLogout() {
-    cleanupAllRealtimeListeners();
-    hasInitialServerSnapshot = false;
-    isInitialCloudLoading = false;
+    if (isLoggingOut) return;
+    isLoggingOut = true;
     try {
-      if (auth) await signOut(auth);
-    } catch {}
-    clearLocalWorkspaceStorage();
-    sessionEmail = null;
-    sessionUid = '';
-    isAuthenticated = false;
-    verificationSentTo = null;
-    profile = { ...INITIAL_PROFILE };
-    courses = [];
-    studyLogs = [];
-    assignments = [];
-    quickNotes = '';
-    checklist = [];
-    resourceLinks = [];
-    squads = [];
-    activeSquadId = null;
-    squadMembers = [];
-    squadPresence = [];
-    squadActivities = [];
-    myLiveSession = null;
-    friendships = [];
-    friendSearchQuery = '';
-    selectedFriendUid = null;
-    selectedFriendTelemetry = null;
-    friendActionNotice = null;
-    clearUndoBanner();
-    if (quickNotesAutosaveTimer) {
-      window.clearTimeout(quickNotesAutosaveTimer);
-      quickNotesAutosaveTimer = null;
+      cleanupAllRealtimeListeners();
+      hasInitialServerSnapshot = false;
+      isInitialCloudLoading = false;
+      isPushInFlight = false;
+      hasQueuedPush = false;
+      lastLocalMutationAt = 0;
+      lastAppliedRemoteUpdatedAt = 0;
+      clearLocalWorkspaceStorage();
+      sessionEmail = null;
+      sessionUid = '';
+      isAuthenticated = false;
+      verificationSentTo = null;
+      showLoginResendVerification = false;
+      pendingVerificationCreds = null;
+      profile = { ...INITIAL_PROFILE };
+      courses = [];
+      studyLogs = [];
+      assignments = [];
+      quickNotes = '';
+      checklist = [];
+      resourceLinks = [];
+      squads = [];
+      activeSquadId = null;
+      squadMembers = [];
+      squadPresence = [];
+      squadActivities = [];
+      myLiveSession = null;
+      friendships = [];
+      friendSearchQuery = '';
+      selectedFriendUid = null;
+      selectedFriendTelemetry = null;
+      friendActionNotice = null;
+      clearUndoBanner();
+      if (quickNotesAutosaveTimer) {
+        window.clearTimeout(quickNotesAutosaveTimer);
+        quickNotesAutosaveTimer = null;
+      }
+      quickNotesDirty = false;
+      authNotice = { type: 'success', text: 'You have been logged out.' };
+      await Promise.all([
+        auth ? withTimeout(signOut(auth), 2000).catch(() => {}) : Promise.resolve(),
+        loadAndRenderPage('login', true),
+      ]);
+      setStatus('Logged out');
+    } finally {
+      isLoggingOut = false;
     }
-    quickNotesDirty = false;
-    authNotice = { type: 'success', text: 'You have been logged out.' };
-    await loadAndRenderPage('login', true);
-    setStatus('Logged out');
   }
 
   // --- Multi-Page HTML Detection & Loader ---
@@ -1370,11 +1473,15 @@ export function initApp() {
     });
     const loginCard = document.getElementById('auth-card-login');
     const regCard = document.getElementById('auth-card-register');
+    const resendWrap = document.getElementById('auth-login-resend-wrap');
     const loginTab = document.getElementById('tab-auth-login');
     const regTab = document.getElementById('tab-auth-register');
     const authTitleEl = document.getElementById('auth-page-title');
     const authSubtitleEl = document.getElementById('auth-page-subtitle');
 
+    if (resendWrap) {
+      resendWrap.hidden = !showLoginResendVerification;
+    }
     if (loginCard) {
       loginCard.hidden = activeMode !== 'login';
       loginCard.classList.toggle('auth-card-targeted', activeMode === 'login');
@@ -1418,6 +1525,7 @@ export function initApp() {
   function switchAuthMode(mode) {
     const nextMode = mode === 'register' ? 'register' : 'login';
     authNotice = null;
+    showLoginResendVerification = false;
     if (window.location.hash !== `#${nextMode}`) {
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#${nextMode}`);
     }
@@ -3896,7 +4004,12 @@ export function initApp() {
   }
 
   // --- Auth Events & Cloud Restoration ---
-  function completeCloudLogin(userData, emailStr, uidStr = '') {
+  function completeCloudLogin(
+    userData,
+    emailStr,
+    uidStr = '',
+    { skipInitialPull = Boolean(userData) } = {}
+  ) {
     const normalizedEmail = emailStr.toLowerCase().trim();
     const resolvedUid = normalizeUserId(uidStr || auth?.currentUser?.uid || userData?.uid || '');
     if (resolvedUid) {
@@ -3904,6 +4017,7 @@ export function initApp() {
     }
     sessionEmail = normalizedEmail;
     isAuthenticated = true;
+    showLoginResendVerification = false;
     try {
       localStorage.setItem(`${STORAGE_KEY}_session_email`, normalizedEmail);
     } catch {}
@@ -3919,7 +4033,7 @@ export function initApp() {
     }
 
     authNotice = null;
-    setupRealtimeFirestoreSync();
+    setupRealtimeFirestoreSync(false, { skipInitialPull });
     void loadAndRenderPage('dashboard', true);
     setStatus(`Logged in as ${normalizedEmail}`);
   }
@@ -3933,16 +4047,67 @@ export function initApp() {
   }
   let isEmailAuthPending = false;
 
-  function getDocWithTimeout(docRef, timeoutMs = 10000) {
-    return Promise.race([
+  function getDocWithTimeout(docRef, timeoutMs = 6000) {
+    return withTimeout(
       getDoc(docRef),
-      new Promise((_, reject) =>
-        setTimeout(
-          () => reject(new Error('Cloud connection timed out. Please check your internet connection and try again.')),
-          timeoutMs
-        )
-      ),
-    ]);
+      timeoutMs,
+      'Cloud connection timed out. Please check your internet connection and try again.'
+    );
+  }
+
+  function getEmailVerificationActionSettings() {
+    if (typeof window !== 'undefined' && /^https?:/i.test(window.location.origin || '')) {
+      return {
+        url: `${window.location.origin}/pages/login.html#login`,
+        handleCodeInApp: false,
+      };
+    }
+    return undefined;
+  }
+
+  async function sendVerificationEmailSafe(user) {
+    const actionSettings = getEmailVerificationActionSettings();
+    try {
+      await sendEmailVerification(user, actionSettings);
+    } catch (err) {
+      const code = String(err?.code || '');
+      if (
+        actionSettings &&
+        (code === 'auth/unauthorized-continue-uri' || code === 'auth/invalid-continue-uri')
+      ) {
+        await sendEmailVerification(user);
+        return;
+      }
+      throw err;
+    }
+  }
+
+  function openRegistrationCompleteModal(email, { emailSent = true, errorText = '' } = {}) {
+    const dialog = document.getElementById('modal-registration-complete');
+    if (!dialog) return;
+
+    const emailEl = document.getElementById('reg-complete-email');
+    if (emailEl) {
+      emailEl.textContent = email;
+    }
+    const statusEl = document.getElementById('reg-complete-status');
+    if (statusEl) {
+      if (emailSent) {
+        statusEl.hidden = true;
+        statusEl.textContent = '';
+        statusEl.classList.remove('notice-error', 'notice-success');
+      } else {
+        statusEl.hidden = false;
+        statusEl.className = 'notice-box notice-error';
+        statusEl.textContent =
+          errorText ||
+          'We created your account, but could not send the verification email yet. Click "Resend Verification Email" below.';
+      }
+    }
+
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+    }
   }
 
   function bindAuthEvents() {
@@ -3955,6 +4120,7 @@ export function initApp() {
         const passInput = document.getElementById('auth-login-password');
         const normalizedEmail = sanitizeEmailInput(emailInput?.value);
         const password = String(passInput?.value || '');
+        showLoginResendVerification = false;
         if (!normalizedEmail || !password) {
           authNotice = {
             type: 'error',
@@ -3993,7 +4159,11 @@ export function initApp() {
 
           let cred = null;
           try {
-            cred = await signInWithEmailAndPassword(auth, normalizedEmail, password);
+            cred = await withTimeout(
+              signInWithEmailAndPassword(auth, normalizedEmail, password),
+              12000,
+              'Sign-in timed out. Please check your internet connection and try again.'
+            );
           } catch (fbErr) {
             const fbCode = String(fbErr?.code || '');
             const consumed = loginRateLimiter.consume(normalizedEmail);
@@ -4026,32 +4196,82 @@ export function initApp() {
             return;
           }
 
-          const authUid = cred.user?.uid || '';
-          if (authUid) {
-            migratedUidsThisSession.add(authUid);
-            await runOneTimeLegacyMigration({
-              authUser: cred.user,
-              profile,
-              courses,
-              studyLogs,
-              assignments,
-              dbInstance: db,
-            }).catch(() => {});
+          if (cred.user && !cred.user.emailVerified) {
+            await withTimeout(cred.user.reload(), 4000).catch(() => {});
+          }
+          if (cred.user && !cred.user.emailVerified) {
+            await withTimeout(signOut(auth), 2000).catch(() => {});
+            loginRateLimiter.reset(normalizedEmail);
+            showLoginResendVerification = true;
+            authNotice = {
+              type: 'error',
+              scope: 'login',
+              text: 'Please verify your email address before signing in. Check your inbox (and spam folder) for the verification link.',
+            };
+            populateLoginPage();
+            return;
           }
 
+          const authUid = cred.user?.uid || '';
           const userRef = doc(db, 'users', authUid || getEmailDocId(normalizedEmail));
           let snap = null;
           try {
-            snap = await getDocWithTimeout(userRef, 10000);
+            snap = await getDocWithTimeout(userRef, 6000);
           } catch {
             loginRateLimiter.reset(normalizedEmail);
-            completeCloudLogin(null, normalizedEmail, authUid);
+            completeCloudLogin(null, normalizedEmail, authUid, { skipInitialPull: false });
             return;
           }
 
           loginRateLimiter.reset(normalizedEmail);
-          const userData = snap && snap.exists() ? snap.data() : null;
-          completeCloudLogin(userData, normalizedEmail, authUid);
+          let userData = snap && snap.exists() ? snap.data() : null;
+
+          if (userData) {
+            if (userData.emailVerified !== true) {
+              userData = { ...userData, emailVerified: true };
+              void setDoc(
+                userRef,
+                { emailVerified: true, updatedAt: Date.now() },
+                { merge: true }
+              ).catch(() => {});
+            }
+            completeCloudLogin(userData, normalizedEmail, authUid, { skipInitialPull: true });
+            if (authUid && !migratedUidsThisSession.has(authUid)) {
+              migratedUidsThisSession.add(authUid);
+              void runOneTimeLegacyMigration({
+                authUser: cred.user,
+                profile,
+                courses,
+                studyLogs,
+                assignments,
+                dbInstance: db,
+              }).catch(() => {});
+            }
+          } else {
+            if (authUid && !migratedUidsThisSession.has(authUid)) {
+              migratedUidsThisSession.add(authUid);
+              await withTimeout(
+                runOneTimeLegacyMigration({
+                  authUser: cred.user,
+                  profile,
+                  courses,
+                  studyLogs,
+                  assignments,
+                  dbInstance: db,
+                }),
+                5000
+              ).catch(() => {});
+              try {
+                const postMigSnap = await getDocWithTimeout(userRef, 4000);
+                if (postMigSnap && postMigSnap.exists()) {
+                  userData = postMigSnap.data();
+                }
+              } catch {}
+            }
+            completeCloudLogin(userData, normalizedEmail, authUid, {
+              skipInitialPull: Boolean(userData),
+            });
+          }
         } catch (err) {
           loginRateLimiter.consume(normalizedEmail);
           authNotice = {
@@ -4069,6 +4289,92 @@ export function initApp() {
         }
       });
     }
+
+    const resendBtn = document.getElementById('btn-resend-verification');
+    bindOnce(resendBtn, 'click', async () => {
+      const email = sanitizeEmailInput(document.getElementById('auth-login-email')?.value);
+      const password = String(document.getElementById('auth-login-password')?.value || '');
+      if (!email || !password) {
+        authNotice = {
+          type: 'error',
+          scope: 'login',
+          text: 'Enter your email and password above to resend the verification email.',
+        };
+        populateLoginPage();
+        return;
+      }
+      if (!auth) {
+        authNotice = {
+          type: 'error',
+          scope: 'login',
+          text: 'Email verification is unavailable because authentication is not configured.',
+        };
+        populateLoginPage();
+        return;
+      }
+
+      const rate = otpDispatchRateLimiter.consume(email);
+      if (!rate.allowed) {
+        authNotice = {
+          type: 'error',
+          scope: 'login',
+          text: `Please wait ${rate.retryAfterSeconds}s before requesting another verification email.`,
+        };
+        populateLoginPage();
+        return;
+      }
+
+      const origText = resendBtn.textContent;
+      resendBtn.disabled = true;
+      resendBtn.textContent = 'Sending...';
+      isEmailAuthPending = true;
+      try {
+        const cred = await withTimeout(
+          signInWithEmailAndPassword(auth, email, password),
+          10000,
+          'Could not connect to authentication service.'
+        );
+        if (cred.user?.emailVerified) {
+          await withTimeout(signOut(auth), 2000).catch(() => {});
+          showLoginResendVerification = false;
+          otpDispatchRateLimiter.reset(email);
+          authNotice = {
+            type: 'success',
+            text: 'Your email is already verified! Click Sign In to open your workspace.',
+          };
+          populateLoginPage();
+          return;
+        }
+        await withTimeout(
+          sendVerificationEmailSafe(cred.user),
+          10000,
+          'Could not send verification email in time.'
+        );
+        await withTimeout(signOut(auth), 2000).catch(() => {});
+        showLoginResendVerification = true;
+        authNotice = {
+          type: 'success',
+          text: `Verification email resent to ${email}. Check your inbox (and spam folder).`,
+        };
+        populateLoginPage();
+      } catch (err) {
+        otpDispatchRateLimiter.reset(email);
+        await withTimeout(signOut(auth), 2000).catch(() => {});
+        authNotice = {
+          type: 'error',
+          scope: 'login',
+          text:
+            err instanceof Error
+              ? err.message
+              : 'Could not resend verification email. Please try again.',
+        };
+        populateLoginPage();
+      } finally {
+        isEmailAuthPending = false;
+        resendBtn.disabled = false;
+        resendBtn.textContent = origText;
+      }
+    });
 
     const forgotBtn = document.getElementById('btn-forgot-password');
     bindOnce(forgotBtn, 'click', async () => {
@@ -4095,7 +4401,11 @@ export function initApp() {
       forgotBtn.disabled = true;
       forgotBtn.textContent = 'Sending reset link...';
       try {
-        await sendPasswordResetEmail(auth, email);
+        await withTimeout(
+          sendPasswordResetEmail(auth, email),
+          10000,
+          'Password reset request timed out. Please try again.'
+        );
         authNotice = {
           type: 'success',
           text: `If an account exists for ${email}, a password reset link has been sent.`,
@@ -4116,53 +4426,6 @@ export function initApp() {
       }
     });
 
-    const otpBtn = document.getElementById('btn-send-otp');
-    if (otpBtn && !boundElements.has(otpBtn)) {
-      boundElements.add(otpBtn);
-      otpBtn.addEventListener('click', async () => {
-        const regEmail = sanitizeEmailInput(
-          document.getElementById('auth-reg-email')?.value
-        );
-        if (!regEmail) {
-          authNotice = {
-            type: 'error',
-            scope: 'register',
-            text: 'Enter a valid email first to receive a code.',
-          };
-          populateLoginPage();
-          return;
-        }
-        const origText = otpBtn.textContent;
-        otpBtn.disabled = true;
-        otpBtn.textContent = 'Sending...';
-        try {
-          verificationSentTo = regEmail;
-          const res = await dispatchVerificationCode(regEmail, db);
-          if (res.success && res.emailSent) {
-            authNotice = {
-              type: 'success',
-              text: `Verification code sent to ${regEmail}. Check your inbox (and spam folder).`,
-            };
-          } else {
-            const rawNotice = String(res.providerNotice || res.error || '');
-            const isMissingProviderConfig = /RESEND_API_KEY|not configured/i.test(rawNotice);
-            authNotice = {
-              type: 'error',
-              scope: 'register',
-              text:
-                isMissingProviderConfig || !rawNotice
-                  ? 'Email verification is temporarily unavailable. You can leave the code blank and click Register to continue.'
-                  : rawNotice,
-            };
-          }
-          populateLoginPage();
-        } finally {
-          otpBtn.disabled = false;
-          otpBtn.textContent = origText;
-        }
-      });
-    }
-
     const regForm = document.getElementById('form-auth-register');
     if (regForm && !boundElements.has(regForm)) {
       boundElements.add(regForm);
@@ -4180,7 +4443,6 @@ export function initApp() {
           Math.max(30, Number(document.getElementById('auth-reg-cfu').value) || 180)
         );
         const regPass = String(document.getElementById('auth-reg-password').value || '');
-        const regCode = sanitizeTextInput(document.getElementById('auth-reg-code').value, 6);
         const termsCheck = validateRegistrationTermsAccepted(
           Boolean(document.getElementById('auth-reg-terms')?.checked)
         );
@@ -4214,39 +4476,31 @@ export function initApp() {
         isEmailAuthPending = true;
 
         try {
-          if (regCode) {
-            const ver = await verifyEmailCode(regEmail, regCode);
-            if (!ver.success) {
+          if (!auth) {
+            throw new Error('Authentication service is not configured.');
+          }
+
+          let cred = null;
+          try {
+            cred = await withTimeout(
+              createUserWithEmailAndPassword(auth, regEmail, regPass),
+              12000,
+              'Account creation timed out. Please check your connection and try again.'
+            );
+          } catch (fbErr) {
+            if (fbErr?.code === 'auth/email-already-in-use') {
               authNotice = {
                 type: 'error',
                 scope: 'register',
-                text: ver.error || 'Invalid verification code.',
+                text: 'An account with this email already exists. Use "Sign In" instead.',
               };
               populateLoginPage();
               return;
             }
+            throw fbErr;
           }
 
-          let authUid = '';
-          if (auth) {
-            try {
-              const cred = await createUserWithEmailAndPassword(auth, regEmail, regPass);
-              authUid = cred.user?.uid || '';
-              await updateProfile(cred.user, { displayName: regName });
-            } catch (fbErr) {
-              if (fbErr?.code === 'auth/email-already-in-use') {
-                authNotice = {
-                  type: 'error',
-                  scope: 'register',
-                  text: 'An account with this email already exists. Use "Sign In" instead.',
-                };
-                populateLoginPage();
-                return;
-              }
-              throw fbErr;
-            }
-          }
-
+          const authUid = cred.user?.uid || '';
           const docId = normalizeUserId(authUid || getEmailDocId(regEmail));
 
           clearLocalWorkspaceStorage();
@@ -4257,6 +4511,9 @@ export function initApp() {
           quickNotes = '';
           checklist = [];
           resourceLinks = [];
+          sessionEmail = null;
+          sessionUid = '';
+          isAuthenticated = false;
 
           const newRecord = {
             uid: docId,
@@ -4265,7 +4522,7 @@ export function initApp() {
             name: regName,
             studentId: '',
             authProvider: 'email',
-            emailVerified: Boolean(regCode),
+            emailVerified: false,
             degreeName: regDegree,
             institution: regInstitution,
             degreeType: INITIAL_PROFILE.degreeType,
@@ -4281,19 +4538,79 @@ export function initApp() {
             updatedAt: Date.now(),
           };
 
-          if (db && docId) {
-            const userRef = doc(db, 'users', docId);
-            await setDoc(userRef, newRecord, { merge: true });
-            const friendProfile = buildFriendProfilePayload({
-              uid: docId,
-              profile: newRecord,
-              courses: [],
-              studyLogs: [],
-              assignments: [],
-            });
-            await syncFriendProfileAndLookup({ uid: docId, email: regEmail, friendProfile });
-          }
-          completeCloudLogin(newRecord, regEmail, docId);
+          const friendProfile = buildFriendProfilePayload({
+            uid: docId,
+            profile: newRecord,
+            courses: [],
+            studyLogs: [],
+            assignments: [],
+          });
+
+          let verificationEmailSent = false;
+          let verificationEmailError = '';
+
+          await Promise.all([
+            withTimeout(updateProfile(cred.user, { displayName: regName }), 5000).catch(() => {}),
+            db && docId
+              ? withTimeout(setDoc(doc(db, 'users', docId), newRecord, { merge: true }), 8000).catch(
+                  () => {}
+                )
+              : Promise.resolve(),
+            db && docId
+              ? withTimeout(
+                  syncFriendProfileAndLookup({ uid: docId, email: regEmail, friendProfile }),
+                  6000
+                ).catch(() => {})
+              : Promise.resolve(),
+            withTimeout(
+              sendVerificationEmailSafe(cred.user),
+              10000,
+              'Verification email request timed out.'
+            )
+              .then(() => {
+                verificationEmailSent = true;
+              })
+              .catch((verErr) => {
+                verificationEmailError =
+                  verErr instanceof Error && verErr.message
+                    ? verErr.message
+                    : 'Could not send verification email.';
+              }),
+          ]);
+
+          await withTimeout(signOut(auth), 2000).catch(() => {});
+          clearLocalWorkspaceStorage();
+          sessionEmail = null;
+          sessionUid = '';
+          isAuthenticated = false;
+          pendingVerificationCreds = { email: regEmail, password: regPass };
+
+          regForm.reset();
+          const cfuInput = document.getElementById('auth-reg-cfu');
+          if (cfuInput) cfuInput.value = '180';
+
+          switchAuthMode('login');
+          const loginEmailInput = document.getElementById('auth-login-email');
+          if (loginEmailInput) loginEmailInput.value = regEmail;
+          const loginPassInput = document.getElementById('auth-login-password');
+          if (loginPassInput) loginPassInput.value = '';
+
+          showLoginResendVerification = true;
+          authNotice = verificationEmailSent
+            ? {
+                type: 'success',
+                text: `Registration completed! Verification link sent to ${regEmail}. Verify your email before signing in.`,
+              }
+            : {
+                type: 'error',
+                scope: 'login',
+                text: `Account created for ${regEmail}, but sending the verification email failed (${verificationEmailError}). Click "Resend Verification Email" below.`,
+              };
+          populateLoginPage();
+          openRegistrationCompleteModal(regEmail, {
+            emailSent: verificationEmailSent,
+            errorText: verificationEmailError,
+          });
         } catch (err) {
           authNotice = {
             type: 'error',
@@ -4697,6 +5014,7 @@ export function initApp() {
           statusEl.textContent = 'Verifying password and erasing account data...';
         }
 
+        isEmailAuthPending = true;
         try {
           const result = await deleteCurrentUserAccount({
             authUser: auth?.currentUser,
@@ -4715,6 +5033,7 @@ export function initApp() {
 
           window.location.replace('/index.html');
         } finally {
+          isEmailAuthPending = false;
           if (confirmBtn) {
             confirmBtn.disabled = false;
             confirmBtn.textContent = 'Permanently Delete Account';
@@ -5253,6 +5572,93 @@ export function initApp() {
 
   // --- Modal Form Submissions ---
   function bindDialogFormEvents() {
+    const regCompleteModal = document.getElementById('modal-registration-complete');
+    if (regCompleteModal && !boundElements.has(regCompleteModal)) {
+      boundElements.add(regCompleteModal);
+      regCompleteModal.addEventListener('close', () => {
+        pendingVerificationCreds = null;
+      });
+    }
+
+    const regCompleteSignInBtn = document.getElementById('btn-reg-complete-signin');
+    bindOnce(regCompleteSignInBtn, 'click', () => {
+      document.getElementById('modal-registration-complete')?.close();
+      pendingVerificationCreds = null;
+      document.getElementById('auth-login-password')?.focus({ preventScroll: true });
+    });
+
+    const regCompleteResendBtn = document.getElementById('btn-reg-complete-resend');
+    bindOnce(regCompleteResendBtn, 'click', async () => {
+      const statusEl = document.getElementById('reg-complete-status');
+      const creds = pendingVerificationCreds;
+      if (!creds || !creds.email || !creds.password || !auth) {
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = 'notice-box notice-error';
+          statusEl.textContent = 'Close this modal, enter your password on Sign In, and click "Resend Verification Email".';
+        }
+        return;
+      }
+
+      const rate = otpDispatchRateLimiter.consume(creds.email);
+      if (!rate.allowed) {
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = 'notice-box notice-error';
+          statusEl.textContent = `Please wait ${rate.retryAfterSeconds}s before requesting another verification email.`;
+        }
+        return;
+      }
+
+      const origText = regCompleteResendBtn.textContent;
+      regCompleteResendBtn.disabled = true;
+      regCompleteResendBtn.textContent = 'Sending...';
+      isEmailAuthPending = true;
+      try {
+        const cred = await withTimeout(
+          signInWithEmailAndPassword(auth, creds.email, creds.password),
+          10000,
+          'Could not connect to authentication service.'
+        );
+        if (cred.user?.emailVerified) {
+          await withTimeout(signOut(auth), 2000).catch(() => {});
+          otpDispatchRateLimiter.reset(creds.email);
+          if (statusEl) {
+            statusEl.hidden = false;
+            statusEl.className = 'notice-box notice-success';
+            statusEl.textContent = 'Your email is already verified! Click "Go to Sign In" to continue.';
+          }
+          return;
+        }
+        await withTimeout(
+          sendVerificationEmailSafe(cred.user),
+          10000,
+          'Could not send verification email in time.'
+        );
+        await withTimeout(signOut(auth), 2000).catch(() => {});
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = 'notice-box notice-success';
+          statusEl.textContent = `Verification email resent to ${creds.email}. Check your inbox (and spam folder).`;
+        }
+      } catch (err) {
+        otpDispatchRateLimiter.reset(creds.email);
+        await withTimeout(signOut(auth), 2000).catch(() => {});
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = 'notice-box notice-error';
+          statusEl.textContent =
+            err instanceof Error
+              ? err.message
+              : 'Could not resend verification email. Please try again.';
+        }
+      } finally {
+        isEmailAuthPending = false;
+        regCompleteResendBtn.disabled = false;
+        regCompleteResendBtn.textContent = origText;
+      }
+    });
+
     const createSquadForm = document.getElementById('form-create-squad');
     if (createSquadForm && !boundElements.has(createSquadForm)) {
       boundElements.add(createSquadForm);
@@ -5883,20 +6289,45 @@ export function initApp() {
   // --- Firebase Auth Listener & Browser History Navigation ---
   if (auth) {
     onAuthStateChanged(auth, async (user) => {
-      if (isEmailAuthPending) return;
+      if (isEmailAuthPending || isLoggingOut) return;
       if (user?.uid && user?.email) {
+        if (!user.emailVerified) {
+          cleanupAllRealtimeListeners();
+          clearLocalWorkspaceStorage();
+          sessionUid = '';
+          sessionEmail = null;
+          isAuthenticated = false;
+          showLoginResendVerification = true;
+          authNotice = {
+            type: 'error',
+            scope: 'login',
+            text: 'Please verify your email address before signing in. Check your inbox (and spam folder) for the verification link.',
+          };
+          await withTimeout(signOut(auth), 2000).catch(() => {});
+          void loadAndRenderPage('login', true);
+          return;
+        }
+
         const cleanEmail = user.email.trim().toLowerCase();
         const wasUnauthenticated = !isAuthenticated || sessionUid !== user.uid;
         sessionUid = normalizeUserId(user.uid);
         sessionEmail = cleanEmail;
         isAuthenticated = true;
+        showLoginResendVerification = false;
         try {
           localStorage.setItem(`${STORAGE_KEY}_session_email`, cleanEmail);
         } catch {}
 
+        setupRealtimeFirestoreSync();
+        const currentRoute = getRouteFromLocation();
+        if (wasUnauthenticated && currentRoute === 'squads') {
+          void loadUserSquads();
+        }
+        void loadAndRenderPage(currentRoute, false);
+
         if (db && !migratedUidsThisSession.has(sessionUid)) {
           migratedUidsThisSession.add(sessionUid);
-          await runOneTimeLegacyMigration({
+          void runOneTimeLegacyMigration({
             authUser: user,
             profile,
             courses,
@@ -5905,13 +6336,6 @@ export function initApp() {
             dbInstance: db,
           }).catch(() => {});
         }
-
-        setupRealtimeFirestoreSync();
-        if (wasUnauthenticated) {
-          void loadUserSquads();
-          void pullWorkstationFromCloud({ force: true });
-        }
-        void loadAndRenderPage(getRouteFromLocation(), false);
       } else if (!user) {
         cleanupAllRealtimeListeners();
         sessionUid = '';
@@ -6004,7 +6428,7 @@ export function initApp() {
   const handleInstantWakeSync = () => {
     if (!isAuthenticated) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    if (hasPendingLocalSync()) {
+    if (hasPendingLocalSync() && lastLocalMutationAt > 0) {
       void pushWorkstationToCloud();
     } else {
       void pullWorkstationFromCloud();
@@ -6012,8 +6436,15 @@ export function initApp() {
   };
 
   document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      lastHiddenAtMs = Date.now();
+      return;
+    }
     if (document.visibilityState === 'visible') {
       checkAssignmentsDailyRollover();
+      if (isAuthenticated && lastHiddenAtMs > 0 && Date.now() - lastHiddenAtMs > 15000) {
+        setupRealtimeFirestoreSync(true);
+      }
       handleInstantWakeSync();
     }
   });

@@ -227,6 +227,8 @@ async function startServer() {
     reloadEnv();
     const apiKey = String(process.env.RESEND_API_KEY || '')
       .replace(/^["']+|["']+$/g, '')
+      .replace(/^Bearer\s+/i, '')
+      .replace(/[\u0000-\u001F\u007F\u200B-\u200D\uFEFF]/g, '')
       .trim();
 
     if (apiKey) {
@@ -251,6 +253,7 @@ async function startServer() {
         );
 
         let lastErrorMsg = 'Email provider returned an error dispatching the verification message.';
+        let isAuthError = false;
         for (const sender of candidateSenders) {
           const resendResponse = await fetch('https://api.resend.com/emails', {
             method: 'POST',
@@ -276,12 +279,22 @@ async function startServer() {
           if (typeof data?.message === 'string') {
             lastErrorMsg = data.message;
           }
+          const errMsg = `${data?.name || ''} ${data?.message || ''}`;
+          if (
+            resendResponse.status === 401 ||
+            resendResponse.status === 403 ||
+            /api key|unauthorized|invalid_api_key|missing_api_key/i.test(errMsg)
+          ) {
+            isAuthError = true;
+            break;
+          }
         }
 
         console.warn('[Email Dispatch] Resend API returned non-200 status across candidate senders');
         return res.status(502).json({
           success: false,
           provider: 'resend',
+          ...(isAuthError ? { code: 'EMAIL_PROVIDER_AUTH_ERROR' } : {}),
           error: lastErrorMsg,
         });
       } catch {

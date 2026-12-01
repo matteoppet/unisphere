@@ -473,6 +473,21 @@ button.auth-link-btn:hover {
   color: #555555;
 }
 
+.auth-verify-note {
+  margin: 6px 0 12px 0;
+  padding: 10px 12px;
+  border: 1px solid #d4d4d8;
+  border-radius: 6px;
+  background-color: #f8f8fa;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #333333;
+}
+
+.auth-resend-row {
+  margin: -4px 0 12px 0;
+}
+
 main[data-page="login"] .auth-legal-note a,
 main[data-page="login"] .auth-footer a {
   color: #111111;
@@ -2650,6 +2665,12 @@ html[data-theme="dark"] .auth-switch-prompt {
 
 html[data-theme="dark"] .auth-legal-note {
   color: #a3aab5;
+}
+
+html[data-theme="dark"] .auth-verify-note {
+  background-color: #121316;
+  border-color: #2e323a;
+  color: #d4d7dd;
 }
 
 html[data-theme="dark"] .auth-footer {

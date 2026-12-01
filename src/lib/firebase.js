@@ -16,14 +16,14 @@ function decodeBase64(b64) {
 }
 
 const DEFAULT_FIREBASE_CONFIG = {
-  apiKey: decodeBase64('QUl6YVN5RGV0Vk55Vk1rdjdlYjNJVWFydXppWnJwMzJUMms0TEhV'),
-  authDomain: 'straight-correlate-dh7nb.firebaseapp.com',
-  projectId: 'straight-correlate-dh7nb',
-  storageBucket: 'straight-correlate-dh7nb.firebasestorage.app',
-  messagingSenderId: '242594905891',
-  appId: '1:242594905891:web:a7b31900f127b616cc9696',
-  measurementId: '',
-  firestoreDatabaseId: 'ai-studio-almaacademiclife-7bdc7a09-4da4-40fb-90da-adfb41a72019',
+  apiKey: decodeBase64('QUl6YVN5RC1Ca1BaZURMQ1FGS29xQ3dhR256Y1hGT3RmSDJsdGhZ'),
+  authDomain: 'unispherelife.firebaseapp.com',
+  projectId: 'unispherelife',
+  storageBucket: 'unispherelife.firebasestorage.app',
+  messagingSenderId: '944096679228',
+  appId: '1:944096679228:web:8149e499e0178bfa53ba39',
+  measurementId: 'G-N1KTS0KR7Z',
+  firestoreDatabaseId: '(default)',
 };
 
 const rawEnv =
@@ -79,10 +79,13 @@ if (isFirebaseConfigured) {
       dbInstance = firebaseConfig.firestoreDatabaseId
         ? initializeFirestore(
             app,
-            { ignoreUndefinedProperties: true },
+            { ignoreUndefinedProperties: true, experimentalAutoDetectLongPolling: true },
             firebaseConfig.firestoreDatabaseId
           )
-        : initializeFirestore(app, { ignoreUndefinedProperties: true });
+        : initializeFirestore(app, {
+            ignoreUndefinedProperties: true,
+            experimentalAutoDetectLongPolling: true,
+          });
     } catch {
       dbInstance = firebaseConfig.firestoreDatabaseId
         ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
