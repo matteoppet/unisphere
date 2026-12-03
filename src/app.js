@@ -145,6 +145,15 @@ import {
   resolveEffectiveTheme,
   getNextTheme,
   getThemeToggleDisplay,
+  SPACING_STORAGE_KEY,
+  normalizeSpacingPreference,
+  FONT_FAMILY_STORAGE_KEY,
+  normalizeFontFamilyPreference,
+  FONT_SIZE_STORAGE_KEY,
+  normalizeFontSizePreference,
+  PERSONALIZATION_STORAGE_KEYS,
+  isSettingsRoute,
+  resolveSettingsRouteFromPath,
 } from './utils/uiState.js';
 import {
   resolveLoginFocusTarget,
@@ -186,6 +195,8 @@ const PAGE_PATHS = {
   assignments: '/pages/assignments.html',
   squads: '/pages/squads.html',
   settings: '/pages/settings.html',
+  'settings-personalization': '/pages/settings-personalization.html',
+  'settings-general': '/pages/settings-general.html',
 };
 
 function sanitizeCourseList(list) {
@@ -377,12 +388,61 @@ export function initApp() {
     }
   }
 
+  function getStoredSpacingPreference() {
+    try {
+      return normalizeSpacingPreference(localStorage.getItem(SPACING_STORAGE_KEY));
+    } catch {
+      return 'default';
+    }
+  }
+
+  function getStoredFontFamilyPreference() {
+    try {
+      return normalizeFontFamilyPreference(localStorage.getItem(FONT_FAMILY_STORAGE_KEY));
+    } catch {
+      return 'serif';
+    }
+  }
+
+  function getStoredFontSizePreference() {
+    try {
+      return normalizeFontSizePreference(localStorage.getItem(FONT_SIZE_STORAGE_KEY));
+    } catch {
+      return 'default';
+    }
+  }
+
   function getSystemPrefersDark() {
     return Boolean(
       typeof window !== 'undefined' &&
         window.matchMedia &&
         window.matchMedia('(prefers-color-scheme: dark)').matches
     );
+  }
+
+  function syncPersonalizationControls() {
+    if (typeof document === 'undefined' || !document.documentElement) return;
+    const root = document.documentElement;
+    const activeTheme = resolveEffectiveTheme(
+      root.getAttribute('data-theme'),
+      getSystemPrefersDark()
+    );
+    const activeSpacing = normalizeSpacingPreference(root.getAttribute('data-spacing'));
+    const activeFontFamily = normalizeFontFamilyPreference(root.getAttribute('data-font-family'));
+    const activeFontSize = normalizeFontSizePreference(root.getAttribute('data-font-size'));
+
+    const syncGroup = (attr, activeValue) => {
+      document.querySelectorAll(`[${attr}]`).forEach((btn) => {
+        const isMatch = btn.getAttribute(attr) === activeValue;
+        btn.classList.toggle('active', isMatch);
+        btn.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
+      });
+    };
+
+    syncGroup('data-pref-theme', activeTheme);
+    syncGroup('data-pref-spacing', activeSpacing);
+    syncGroup('data-pref-font-family', activeFontFamily);
+    syncGroup('data-pref-font-size', activeFontSize);
   }
 
   function applyTheme(theme) {
@@ -397,6 +457,63 @@ export function initApp() {
       toggleBtn.textContent = display.label;
       toggleBtn.setAttribute('aria-label', display.ariaLabel);
     }
+    syncPersonalizationControls();
+  }
+
+  function setThemePreference(theme) {
+    const next = normalizeThemePreference(theme) || 'light';
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {}
+    applyTheme(next);
+  }
+
+  function applySpacing(spacing) {
+    const normalized = normalizeSpacingPreference(spacing);
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.setAttribute('data-spacing', normalized);
+    }
+    syncPersonalizationControls();
+  }
+
+  function setSpacingPreference(spacing) {
+    const normalized = normalizeSpacingPreference(spacing);
+    try {
+      localStorage.setItem(SPACING_STORAGE_KEY, normalized);
+    } catch {}
+    applySpacing(normalized);
+  }
+
+  function applyFontFamily(family) {
+    const normalized = normalizeFontFamilyPreference(family);
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.setAttribute('data-font-family', normalized);
+    }
+    syncPersonalizationControls();
+  }
+
+  function setFontFamilyPreference(family) {
+    const normalized = normalizeFontFamilyPreference(family);
+    try {
+      localStorage.setItem(FONT_FAMILY_STORAGE_KEY, normalized);
+    } catch {}
+    applyFontFamily(normalized);
+  }
+
+  function applyFontSize(size) {
+    const normalized = normalizeFontSizePreference(size);
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.setAttribute('data-font-size', normalized);
+    }
+    syncPersonalizationControls();
+  }
+
+  function setFontSizePreference(size) {
+    const normalized = normalizeFontSizePreference(size);
+    try {
+      localStorage.setItem(FONT_SIZE_STORAGE_KEY, normalized);
+    } catch {}
+    applyFontSize(normalized);
   }
 
   function toggleTheme() {
@@ -406,10 +523,7 @@ export function initApp() {
         : null;
     const effectiveCurrent = resolveEffectiveTheme(current, getSystemPrefersDark());
     const next = getNextTheme(effectiveCurrent);
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, next);
-    } catch {}
-    applyTheme(next);
+    setThemePreference(next);
   }
 
   // Filter states for views
@@ -470,7 +584,9 @@ export function initApp() {
     logs: 'UniSphere - Session Logs',
     assignments: 'UniSphere - Exams & Assignments',
     squads: 'UniSphere - Squads',
-    settings: 'UniSphere - Settings',
+    settings: 'UniSphere - Account Settings',
+    'settings-personalization': 'UniSphere - Personalization Settings',
+    'settings-general': 'UniSphere - General Settings',
   };
 
   // Firestore real-time listener management
@@ -1058,7 +1174,7 @@ export function initApp() {
     try {
       for (let i = localStorage.length - 1; i >= 0; i--) {
         const k = localStorage.key(i);
-        if (k && k.startsWith('unisphere_') && k !== THEME_STORAGE_KEY) {
+        if (k && k.startsWith('unisphere_') && !PERSONALIZATION_STORAGE_KEYS.includes(k)) {
           localStorage.removeItem(k);
         }
       }
@@ -1145,7 +1261,8 @@ export function initApp() {
     if (pathname.endsWith('/logs.html') || hash === 'logs') return 'logs';
     if (pathname.endsWith('/assignments.html') || hash === 'assignments') return 'assignments';
     if (pathname.endsWith('/squads.html') || hash === 'squads') return 'squads';
-    if (pathname.endsWith('/settings.html') || hash === 'settings') return 'settings';
+    const settingsRoute = resolveSettingsRouteFromPath(pathname, hash);
+    if (settingsRoute) return settingsRoute;
     return 'dashboard';
   }
 
@@ -1158,10 +1275,20 @@ export function initApp() {
     if (headerLogoutBtn) {
       headerLogoutBtn.hidden = !isAuthenticated;
     }
+    const topNavRoute = isSettingsRoute(route) ? 'settings' : route;
     const links = document.querySelectorAll('#nav-list a[data-nav]');
     links.forEach((a) => {
-      const isCurrent = a.dataset.nav === route;
+      const isCurrent = a.dataset.nav === topNavRoute;
       a.classList.toggle('active-nav', isCurrent);
+      if (isCurrent) {
+        a.setAttribute('aria-current', 'page');
+      } else {
+        a.removeAttribute('aria-current');
+      }
+    });
+    document.querySelectorAll('.settings-nav-link[data-nav]').forEach((a) => {
+      const isCurrent = a.dataset.nav === route;
+      a.classList.toggle('active', isCurrent);
       if (isCurrent) {
         a.setAttribute('aria-current', 'page');
       } else {
@@ -1305,6 +1432,14 @@ export function initApp() {
     updateCourseSuggestionsDatalist();
     populateCurrentPageData();
     bindDynamicViewEvents(effectiveRoute);
+    if (pushHistory && isSettingsRoute(effectiveRoute)) {
+      const focusTarget =
+        document.querySelector('.settings-nav-link.active') ||
+        document.getElementById('app-main');
+      if (focusTarget && typeof focusTarget.focus === 'function') {
+        focusTarget.focus({ preventScroll: true });
+      }
+    }
     document.documentElement.classList.remove('auth-booting');
   }
 
@@ -1647,7 +1782,11 @@ export function initApp() {
     } else if (page === 'squads') {
       populateSquadsPage();
     } else if (page === 'settings') {
-      populateSettingsPage();
+      populateSettingsAccountPage();
+    } else if (page === 'settings-personalization') {
+      populateSettingsPersonalizationPage();
+    } else if (page === 'settings-general') {
+      populateSettingsGeneralPage();
     }
 
     updateScrollableTablesMaxHeight();
@@ -3211,20 +3350,24 @@ export function initApp() {
     }
   }
 
-  function populateSettingsPage() {
+  function populateSettingsAccountPage() {
     const setField = (id, val) => {
       const el = document.getElementById(id);
       if (el && document.activeElement !== el) el.value = val ?? '';
     };
 
-    const countrySelect = document.getElementById('set-country');
-    const activeCountry = profile.country || DEFAULT_COUNTRY_CODE;
-    populateCountrySelectOptions(countrySelect, activeCountry);
-    writeCustomGradingToPrefix('set', profile.customGrading || DEFAULT_CUSTOM_GRADING);
-    lastSettingsCountry = countrySelect?.value || activeCountry;
-    syncSettingsCountryUI();
-
     const activeSystem = getActiveGradingSystem();
+    const studentIdLabel = document.getElementById('set-student-id-label');
+    if (studentIdLabel) studentIdLabel.textContent = activeSystem.studentIdLabel;
+    const studentIdInput = document.getElementById('set-student-id');
+    if (studentIdInput && activeSystem.placeholders?.studentId) {
+      studentIdInput.placeholder = activeSystem.placeholders.studentId;
+    }
+    const instInput = document.getElementById('set-institution');
+    if (instInput && activeSystem.placeholders?.institution) {
+      instInput.placeholder = activeSystem.placeholders.institution;
+    }
+
     setField('set-name', profile.name || '');
     setField('set-email', sessionEmail || profile.email || '');
     const emailEl = document.getElementById('set-email');
@@ -3233,14 +3376,6 @@ export function initApp() {
     }
     setField('set-student-id', profile.studentId || '');
     setField('set-institution', profile.institution || '');
-    setField('set-degree-name', profile.degreeName || '');
-    setField(
-      'set-degree-type',
-      profile.degreeType || activeSystem.degreeTypes[0]?.value || 'Laurea Triennale'
-    );
-    setField('set-academic-year', profile.academicYear || 'Year 1');
-    setField('set-target-cfu', profile.totalTargetCFU || activeSystem.defaultTargetCredits);
-    setField('set-weekly-goal', profile.weeklyGoalHours || 20);
 
     const accountTbody = document.getElementById('settings-account-tbody');
     if (accountTbody) {
@@ -3263,6 +3398,71 @@ export function initApp() {
         </tr>
       `;
     }
+  }
+
+  function setSettingsNotice(id, text = '', tone = '') {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const clean = String(text || '').trim();
+    if (!clean) {
+      el.hidden = true;
+      el.textContent = '';
+      el.className = 'notice-box';
+      el.setAttribute('role', 'status');
+      return;
+    }
+    el.hidden = false;
+    el.textContent = clean;
+    el.className =
+      tone === 'error'
+        ? 'notice-box notice-error'
+        : tone === 'success'
+          ? 'notice-box notice-success'
+          : 'notice-box';
+    el.setAttribute('role', tone === 'error' ? 'alert' : 'status');
+  }
+
+  function populateSettingsPersonalizationPage() {
+    syncPersonalizationControls();
+    const activeSystem = getActiveGradingSystem();
+    const creditsCell = document.getElementById('preview-credits-cell');
+    if (creditsCell) {
+      creditsCell.textContent = `9 ${activeSystem.creditLabel}`;
+    }
+    const gradeCell = document.getElementById('preview-grade-cell');
+    if (gradeCell) {
+      const isDesc = activeSystem.direction === 'desc';
+      const sampleRaw = isDesc
+        ? activeSystem.minGrade + (activeSystem.passingGrade - activeSystem.minGrade) * 0.25
+        : activeSystem.passingGrade + (activeSystem.maxGrade - activeSystem.passingGrade) * 0.85;
+      const sampleVal =
+        activeSystem.maxGrade <= 10 ? Math.round(sampleRaw * 10) / 10 : Math.round(sampleRaw);
+      gradeCell.textContent = formatGradeValue(sampleVal, activeSystem);
+    }
+  }
+
+  function populateSettingsGeneralPage() {
+    const setField = (id, val) => {
+      const el = document.getElementById(id);
+      if (el && document.activeElement !== el) el.value = val ?? '';
+    };
+
+    const countrySelect = document.getElementById('set-country');
+    const activeCountry = profile.country || DEFAULT_COUNTRY_CODE;
+    populateCountrySelectOptions(countrySelect, activeCountry);
+    writeCustomGradingToPrefix('set', profile.customGrading || DEFAULT_CUSTOM_GRADING);
+    lastSettingsCountry = countrySelect?.value || activeCountry;
+    syncSettingsCountryUI();
+
+    const activeSystem = getActiveGradingSystem();
+    setField('set-degree-name', profile.degreeName || '');
+    setField(
+      'set-degree-type',
+      profile.degreeType || activeSystem.degreeTypes[0]?.value || 'Laurea Triennale'
+    );
+    setField('set-academic-year', profile.academicYear || 'Year 1');
+    setField('set-target-cfu', profile.totalTargetCFU || activeSystem.defaultTargetCredits);
+    setField('set-weekly-goal', profile.weeklyGoalHours || 20);
   }
 
   // --- Squads Real-time Helpers ---
@@ -5154,190 +5354,98 @@ export function initApp() {
     }
 
     if (route === 'settings') {
-      const settingsCountryEl = document.getElementById('set-country');
-      if (settingsCountryEl && !boundElements.has(settingsCountryEl)) {
-        boundElements.add(settingsCountryEl);
-        settingsCountryEl.addEventListener('change', () => {
-          syncSettingsCountryUI({ updateTargetDefault: true });
-        });
-      }
-
-      for (const customId of [
-        'set-custom-country',
-        'set-custom-direction',
-        'set-custom-min',
-        'set-custom-max',
-        'set-custom-passing',
-        'set-custom-percentage',
-        'set-custom-credit-label',
-        'set-custom-midterm-label',
-      ]) {
-        const customEl = document.getElementById(customId);
-        if (customEl && !boundElements.has(customEl)) {
-          boundElements.add(customEl);
-          customEl.addEventListener('input', () => {
-            document.getElementById('set-custom-max')?.setCustomValidity('');
-            document.getElementById('set-custom-passing')?.setCustomValidity('');
-            syncSettingsCountryUI();
-          });
-          customEl.addEventListener('change', () => {
-            document.getElementById('set-custom-max')?.setCustomValidity('');
-            document.getElementById('set-custom-passing')?.setCustomValidity('');
-            syncSettingsCountryUI();
-          });
-        }
-      }
-
-      bindOnce(document.getElementById('form-settings-profile'), 'submit', (e) => {
+      bindOnce(document.getElementById('form-settings-account'), 'submit', (e) => {
         e.preventDefault();
-        const country = document.getElementById('set-country')?.value || DEFAULT_COUNTRY_CODE;
-        const maxCustomEl = document.getElementById('set-custom-max');
-        const passCustomEl = document.getElementById('set-custom-passing');
-        maxCustomEl?.setCustomValidity('');
-        passCustomEl?.setCustomValidity('');
-
-        let customGrading = null;
-        if (country === 'CUSTOM') {
-          const customRes = validateCustomGradingInput(readCustomGradingFromPrefix('set'));
-          if (!customRes.valid) {
-            const targetErrEl = customRes.error.includes('Passing') ? passCustomEl : maxCustomEl;
-            if (targetErrEl) {
-              targetErrEl.setCustomValidity(customRes.error);
-              targetErrEl.reportValidity();
-            } else {
-              alert(customRes.error);
-            }
-            return;
-          }
-          customGrading = customRes.value;
-        }
-
-        const resolvedSys = resolveGradingSystem(country, customGrading);
         const name = sanitizeTextInput(document.getElementById('set-name').value, 100);
-        const inputEmail = sanitizeEmailInput(document.getElementById('set-email').value);
+        const rawEmail = String(document.getElementById('set-email')?.value || '').trim();
+        const inputEmail = sanitizeEmailInput(rawEmail);
+        if (!sessionEmail && rawEmail && !inputEmail) {
+          setSettingsNotice('settings-account-notice', 'Please enter a valid email address.', 'error');
+          document.getElementById('set-email')?.focus();
+          return;
+        }
         const email = sessionEmail || inputEmail;
         const studentId = sanitizeTextInput(document.getElementById('set-student-id').value, 40);
         const institution = sanitizeTextInput(
           document.getElementById('set-institution').value,
           120
         );
-        const degreeName = sanitizeTextInput(
-          document.getElementById('set-degree-name').value,
-          120
-        );
-        const degreeType = sanitizeTextInput(document.getElementById('set-degree-type').value, 80);
-        const academicYear = sanitizeTextInput(
-          document.getElementById('set-academic-year').value,
-          40
-        );
-        const totalTargetCFU = Math.min(
-          600,
-          Math.max(
-            30,
-            Number(document.getElementById('set-target-cfu').value) ||
-              resolvedSys.defaultTargetCredits
-          )
-        );
-        const weeklyGoalHours = Math.min(
-          100,
-          Math.max(1, Number(document.getElementById('set-weekly-goal').value) || 20)
-        );
 
         profile = sanitizeUserProfile(
           {
             ...profile,
-            country,
-            customGrading,
             name,
             email,
             studentId,
             institution,
-            degreeName,
-            degreeType,
-            academicYear,
-            totalTargetCFU,
-            weeklyGoalHours,
           },
           profile,
           sessionEmail || null
         );
         void pushWorkstationToCloud();
-        populateSettingsPage();
-        applyGradingSystemToSharedModals(getActiveGradingSystem());
-        setStatus('Settings saved');
+        populateSettingsAccountPage();
+        setSettingsNotice('settings-account-notice', 'Account profile saved.', 'success');
+        setStatus('Account settings saved');
       });
 
       bindOnce(document.getElementById('btn-sync-now'), 'click', async () => {
-        await pullWorkstationFromCloud({ force: true });
-        await pushWorkstationToCloud();
-        setStatus('Synchronized with Firebase');
-      });
-
-      bindOnce(document.getElementById('btn-sign-out'), 'click', () => void handleLogout());
-
-      bindOnce(document.getElementById('btn-export-json'), 'click', () => exportWorkspaceJson());
-
-      bindOnce(document.getElementById('input-import-json'), 'change', (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (ev) => {
-          try {
-            const parsed = JSON.parse(String(ev.target?.result || '{}'));
-            if (parsed.profile && typeof parsed.profile === 'object') {
-              profile = sanitizeUserProfile(
-                parsed.profile,
-                profile,
-                sessionEmail || profile.email || null
-              );
-            }
-            if (Array.isArray(parsed.courses)) courses = sanitizeCourseList(parsed.courses);
-            if (Array.isArray(parsed.studyLogs)) {
-              studyLogs = sanitizeStudyLogList(parsed.studyLogs);
-              const currentStreak = calculateCurrentStreak(studyLogs, profile);
-              const weekMinutes = getWeekDaysSummary(studyLogs).weekTotalMinutes;
-              profile = {
-                ...profile,
-                currentStreak,
-                minutesStudiedThisWeek: weekMinutes,
-              };
-            }
-            if (Array.isArray(parsed.assignments)) {
-              assignments = sanitizeAssignmentList(parsed.assignments, getActiveGradingSystem());
-            }
-            if (typeof parsed.quickNotes === 'string') {
-              quickNotes = sanitizeTextInput(parsed.quickNotes, 5000, true);
-            }
-            if (Array.isArray(parsed.checklist) || typeof parsed.checklist === 'string') {
-              checklist = normalizeGoalsList(parsed.checklist);
-            }
-            if (Array.isArray(parsed.resourceLinks)) {
-              resourceLinks = sanitizeResourceLinksList(parsed.resourceLinks);
-            }
-            void pushWorkstationToCloud();
-            void syncUserSquadTelemetry();
-            populateCurrentPageData();
-            setStatus('Backup restored from JSON');
-          } catch {
-            alert('Invalid JSON backup file.');
+        const btn = document.getElementById('btn-sync-now');
+        if (!btn || btn.disabled) return;
+        const originalLabel = btn.textContent || 'Force Cloud Sync Now';
+        btn.disabled = true;
+        btn.textContent = 'Syncing...';
+        setSettingsNotice('settings-sync-notice', '');
+        try {
+          if (!isAuthenticated || !(sessionEmail || profile.email)) {
+            setSettingsNotice(
+              'settings-sync-notice',
+              'Sign in to synchronize your workspace with Firebase.',
+              'error'
+            );
+            setStatus('Not signed in');
+            return;
           }
-        };
-        reader.readAsText(file);
-      });
+          if (!db) {
+            setSettingsNotice(
+              'settings-sync-notice',
+              'Cloud sync is unavailable in local-only mode. Your changes are saved in this browser.'
+            );
+            setStatus('Local only');
+            return;
+          }
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            setSettingsNotice(
+              'settings-sync-notice',
+              'You are offline. Changes are saved locally and will sync when you reconnect.',
+              'error'
+            );
+            setStatus('Offline — saved locally');
+            return;
+          }
 
-      bindOnce(document.getElementById('btn-reset-data'), 'click', () => {
-        if (!window.confirm('Are you sure you want to clear all local workspace data?')) return;
-        profile = { ...INITIAL_PROFILE };
-        courses = [];
-        studyLogs = [];
-        assignments = [];
-        quickNotes = '';
-        checklist = [];
-        resourceLinks = [];
-        void pushWorkstationToCloud();
-        void syncUserSquadTelemetry();
-        populateCurrentPageData();
-        setStatus('All data cleared');
+          await pullWorkstationFromCloud({ force: true });
+          await pushWorkstationToCloud();
+          if (cloudSyncState === 'synced') {
+            setSettingsNotice('settings-sync-notice', 'Synchronized with Firebase.', 'success');
+            setStatus('Synchronized with Firebase');
+          } else if (cloudSyncState === 'error') {
+            setSettingsNotice(
+              'settings-sync-notice',
+              'Could not reach Firebase. Your changes remain saved locally.',
+              'error'
+            );
+            setStatus('Sync failed — saved locally');
+          } else {
+            setSettingsNotice(
+              'settings-sync-notice',
+              'Sync is still pending. Your changes remain saved locally.'
+            );
+            setStatus('Pending sync');
+          }
+        } finally {
+          btn.disabled = false;
+          btn.textContent = originalLabel;
+        }
       });
 
       bindOnce(document.getElementById('btn-open-delete-account'), 'click', () => {
@@ -5420,6 +5528,245 @@ export function initApp() {
           }
           if (cancelBtn) cancelBtn.disabled = false;
         }
+      });
+    }
+
+    if (route === 'settings-personalization') {
+      document.querySelectorAll('[data-pref-theme]').forEach((btn) => {
+        bindOnce(btn, 'click', () => {
+          const val = btn.getAttribute('data-pref-theme');
+          setThemePreference(val);
+          setStatus(`Theme set to ${val === 'dark' ? 'Dark' : 'Light'}`);
+        });
+      });
+
+      document.querySelectorAll('[data-pref-spacing]').forEach((btn) => {
+        bindOnce(btn, 'click', () => {
+          const val = btn.getAttribute('data-pref-spacing');
+          setSpacingPreference(val);
+          setStatus(`Spacing set to ${normalizeSpacingPreference(val)}`);
+        });
+      });
+
+      document.querySelectorAll('[data-pref-font-family]').forEach((btn) => {
+        bindOnce(btn, 'click', () => {
+          const val = btn.getAttribute('data-pref-font-family');
+          setFontFamilyPreference(val);
+          setStatus('Font family updated');
+        });
+      });
+
+      document.querySelectorAll('[data-pref-font-size]').forEach((btn) => {
+        bindOnce(btn, 'click', () => {
+          const val = btn.getAttribute('data-pref-font-size');
+          setFontSizePreference(val);
+          setStatus(`Font size set to ${normalizeFontSizePreference(val)}`);
+        });
+      });
+    }
+
+    if (route === 'settings-general') {
+      const settingsCountryEl = document.getElementById('set-country');
+      if (settingsCountryEl && !boundElements.has(settingsCountryEl)) {
+        boundElements.add(settingsCountryEl);
+        settingsCountryEl.addEventListener('change', () => {
+          syncSettingsCountryUI({ updateTargetDefault: true });
+        });
+      }
+
+      for (const customId of [
+        'set-custom-country',
+        'set-custom-direction',
+        'set-custom-min',
+        'set-custom-max',
+        'set-custom-passing',
+        'set-custom-percentage',
+        'set-custom-credit-label',
+        'set-custom-midterm-label',
+      ]) {
+        const customEl = document.getElementById(customId);
+        if (customEl && !boundElements.has(customEl)) {
+          boundElements.add(customEl);
+          customEl.addEventListener('input', () => {
+            document.getElementById('set-custom-max')?.setCustomValidity('');
+            document.getElementById('set-custom-passing')?.setCustomValidity('');
+            syncSettingsCountryUI();
+          });
+          customEl.addEventListener('change', () => {
+            document.getElementById('set-custom-max')?.setCustomValidity('');
+            document.getElementById('set-custom-passing')?.setCustomValidity('');
+            syncSettingsCountryUI();
+          });
+        }
+      }
+
+      bindOnce(document.getElementById('form-settings-general'), 'submit', (e) => {
+        e.preventDefault();
+        const country = document.getElementById('set-country')?.value || DEFAULT_COUNTRY_CODE;
+        const maxCustomEl = document.getElementById('set-custom-max');
+        const passCustomEl = document.getElementById('set-custom-passing');
+        maxCustomEl?.setCustomValidity('');
+        passCustomEl?.setCustomValidity('');
+
+        let customGrading = null;
+        if (country === 'CUSTOM') {
+          const customRes = validateCustomGradingInput(readCustomGradingFromPrefix('set'));
+          if (!customRes.valid) {
+            const targetErrEl = customRes.error.includes('Passing') ? passCustomEl : maxCustomEl;
+            if (targetErrEl) {
+              targetErrEl.setCustomValidity(customRes.error);
+              targetErrEl.reportValidity();
+            } else {
+              alert(customRes.error);
+            }
+            return;
+          }
+          customGrading = customRes.value;
+        }
+
+        const resolvedSys = resolveGradingSystem(country, customGrading);
+        const degreeName = sanitizeTextInput(
+          document.getElementById('set-degree-name').value,
+          120
+        );
+        const degreeType = sanitizeTextInput(document.getElementById('set-degree-type').value, 80);
+        const academicYear = sanitizeTextInput(
+          document.getElementById('set-academic-year').value,
+          40
+        );
+        const totalTargetCFU = Math.min(
+          600,
+          Math.max(
+            30,
+            Number(document.getElementById('set-target-cfu').value) ||
+              resolvedSys.defaultTargetCredits
+          )
+        );
+        const weeklyGoalHours = Math.min(
+          100,
+          Math.max(1, Number(document.getElementById('set-weekly-goal').value) || 20)
+        );
+
+        profile = sanitizeUserProfile(
+          {
+            ...profile,
+            country,
+            customGrading,
+            degreeName,
+            degreeType,
+            academicYear,
+            totalTargetCFU,
+            weeklyGoalHours,
+          },
+          profile,
+          sessionEmail || null
+        );
+        void pushWorkstationToCloud();
+        populateSettingsGeneralPage();
+        applyGradingSystemToSharedModals(getActiveGradingSystem());
+        setSettingsNotice('settings-general-notice', 'General settings saved.', 'success');
+        setStatus('General settings saved');
+      });
+
+      bindOnce(document.getElementById('btn-export-json'), 'click', () => {
+        exportWorkspaceJson();
+        setSettingsNotice('settings-backup-notice', 'JSON backup downloaded.', 'success');
+      });
+
+      bindOnce(document.getElementById('btn-import-json'), 'click', () => {
+        document.getElementById('input-import-json')?.click();
+      });
+
+      bindOnce(document.getElementById('input-import-json'), 'change', (e) => {
+        const inputEl = e.target;
+        const file = inputEl?.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          try {
+            const parsed = JSON.parse(String(ev.target?.result || ''));
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+              throw new Error('Invalid backup object');
+            }
+            if (parsed.profile && typeof parsed.profile === 'object') {
+              profile = sanitizeUserProfile(
+                parsed.profile,
+                profile,
+                sessionEmail || profile.email || null
+              );
+            }
+            if (Array.isArray(parsed.courses)) courses = sanitizeCourseList(parsed.courses);
+            if (Array.isArray(parsed.studyLogs)) {
+              studyLogs = sanitizeStudyLogList(parsed.studyLogs);
+              const currentStreak = calculateCurrentStreak(studyLogs, profile);
+              const weekMinutes = getWeekDaysSummary(studyLogs).weekTotalMinutes;
+              profile = {
+                ...profile,
+                currentStreak,
+                minutesStudiedThisWeek: weekMinutes,
+              };
+            }
+            if (Array.isArray(parsed.assignments)) {
+              assignments = sanitizeAssignmentList(parsed.assignments, getActiveGradingSystem());
+            }
+            if (typeof parsed.quickNotes === 'string') {
+              quickNotes = sanitizeTextInput(parsed.quickNotes, 5000, true);
+            }
+            if (Array.isArray(parsed.checklist) || typeof parsed.checklist === 'string') {
+              checklist = normalizeGoalsList(parsed.checklist);
+            }
+            if (Array.isArray(parsed.resourceLinks)) {
+              resourceLinks = sanitizeResourceLinksList(parsed.resourceLinks);
+            }
+            void pushWorkstationToCloud();
+            void syncUserSquadTelemetry();
+            populateCurrentPageData();
+            setSettingsNotice('settings-backup-notice', 'Workspace restored from JSON backup.', 'success');
+            setStatus('Backup restored from JSON');
+          } catch {
+            setSettingsNotice(
+              'settings-backup-notice',
+              'Could not import backup: please choose a valid UniSphere JSON file.',
+              'error'
+            );
+          } finally {
+            if (inputEl) inputEl.value = '';
+          }
+        };
+        reader.onerror = () => {
+          if (inputEl) inputEl.value = '';
+          setSettingsNotice(
+            'settings-backup-notice',
+            'Could not read the selected backup file. Please try again.',
+            'error'
+          );
+        };
+        reader.readAsText(file);
+      });
+
+      bindOnce(document.getElementById('btn-reset-data'), 'click', () => {
+        const confirmText =
+          isAuthenticated && db
+            ? 'Clear all courses, study logs, exams, notes, goals, and links? When signed in, this also clears your synced cloud workspace.'
+            : 'Clear all courses, study logs, exams, notes, goals, and links from this browser?';
+        if (!window.confirm(confirmText)) return;
+        const preservedEmail = sessionEmail || profile.email || '';
+        profile = sanitizeUserProfile(
+          { ...INITIAL_PROFILE, email: preservedEmail },
+          INITIAL_PROFILE,
+          sessionEmail || null
+        );
+        courses = [];
+        studyLogs = [];
+        assignments = [];
+        quickNotes = '';
+        checklist = [];
+        resourceLinks = [];
+        void pushWorkstationToCloud();
+        void syncUserSquadTelemetry();
+        populateCurrentPageData();
+        setSettingsNotice('settings-backup-notice', 'Workspace data cleared.', 'success');
+        setStatus('All data cleared');
       });
     }
   }
@@ -6866,6 +7213,18 @@ export function initApp() {
       applyTheme(resolveEffectiveTheme(getStoredThemePreference(), getSystemPrefersDark()));
       return;
     }
+    if (e.key === SPACING_STORAGE_KEY) {
+      applySpacing(getStoredSpacingPreference());
+      return;
+    }
+    if (e.key === FONT_FAMILY_STORAGE_KEY) {
+      applyFontFamily(getStoredFontFamilyPreference());
+      return;
+    }
+    if (e.key === FONT_SIZE_STORAGE_KEY) {
+      applyFontSize(getStoredFontSizePreference());
+      return;
+    }
     if (e.key === FRIENDSHIPS_STORAGE_KEY || e.key === 'unisphere_workspace_friendships_v1') {
       const myUid = getActiveAuthUid();
       void subscribeToUserFriendships(myUid);
@@ -6906,6 +7265,9 @@ export function initApp() {
 
   // Initial startup
   applyTheme(resolveEffectiveTheme(getStoredThemePreference(), getSystemPrefersDark()));
+  applySpacing(getStoredSpacingPreference());
+  applyFontFamily(getStoredFontFamilyPreference());
+  applyFontSize(getStoredFontSizePreference());
   bindDialogFormEvents();
   setupRealtimeFirestoreSync();
   setStatus('Ready');

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>UniSphere - Exams &amp; Assignments</title>
     <meta name="description" content="Manage exams, midterms, grades, and assignments." />
-    <script>try{var t=localStorage.getItem('unisphere_theme');if(t!=='light'&&t!=='dark'){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.setAttribute('data-theme',t);}catch(e){}</script>
+    <script>try{var r=document.documentElement;var t=localStorage.getItem('unisphere_theme');if(t!=='light'&&t!=='dark'){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}r.setAttribute('data-theme',t);var sp=localStorage.getItem('unisphere_spacing');r.setAttribute('data-spacing',sp==='compact'||sp==='large'?sp:'default');var ff=localStorage.getItem('unisphere_font_family');r.setAttribute('data-font-family',ff==='sans'||ff==='mono'?ff:'serif');var fs=localStorage.getItem('unisphere_font_size');r.setAttribute('data-font-size',fs==='small'||fs==='large'?fs:'default');}catch(e){}</script>
     <link rel="stylesheet" href="/src/index.css" />
   </head>
   <body>

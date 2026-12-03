@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>UniSphere - Personalization Settings</title>
+    <meta name="description" content="Personalize UniSphere theme, layout spacing, and typography." />
+    <script>try{var r=document.documentElement;var t=localStorage.getItem('unisphere_theme');if(t!=='light'&&t!=='dark'){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}r.setAttribute('data-theme',t);var sp=localStorage.getItem('unisphere_spacing');r.setAttribute('data-spacing',sp==='compact'||sp==='large'?sp:'default');var ff=localStorage.getItem('unisphere_font_family');r.setAttribute('data-font-family',ff==='sans'||ff==='mono'?ff:'serif');var fs=localStorage.getItem('unisphere_font_size');r.setAttribute('data-font-size',fs==='small'||fs==='large'?fs:'default');}catch(e){}</script>
+    <link rel="stylesheet" href="/src/index.css" />
+  </head>
+  <body>
+    <div id="root">
+      <a href="#app-main" class="skip-link">Skip to main content</a>
+      <header class="site-header">
+        <div class="header-top">
+          <a href="/pages/dashboard.html" data-nav="dashboard" class="site-brand">UniSphere</a>
+          <div class="header-actions">
+            <div id="sync-status" class="sync-status" role="status" aria-live="polite">Ready</div>
+            <button type="button" id="btn-theme-toggle" class="theme-toggle-btn" aria-label="Switch to dark theme">Dark Theme</button>
+            <button type="button" id="btn-header-logout" hidden>Log-Out</button>
+          </div>
+        </div>
+        <nav aria-label="Main Navigation">
+          <ul id="nav-list" class="nav-list">
+            <li><a href="/pages/dashboard.html" data-nav="dashboard">Dashboard</a></li>
+            <li><a href="/pages/courses.html" data-nav="courses">Courses</a></li>
+            <li><a href="/pages/logs.html" data-nav="logs">Session Logs</a></li>
+            <li><a href="/pages/assignments.html" data-nav="assignments">Exams &amp; Assignments</a></li>
+            <li><a href="/pages/squads.html" data-nav="squads">Squads</a></li>
+            <li><a href="/pages/settings.html" data-nav="settings" class="active-nav">Settings</a></li>
+          </ul>
+        </nav>
+      </header>
+
+      <hr class="section-divider" />
+
+      <main id="app-main" data-page="settings-personalization" tabindex="-1">
+        <h1>Settings</h1>
+
+        <div class="settings-layout">
+          <aside class="card settings-sidebar" aria-label="Settings Navigation">
+            <nav aria-label="Settings Sections">
+              <ul class="settings-nav-list">
+                <li>
+                  <a href="/pages/settings.html" data-nav="settings" class="settings-nav-link">Account</a>
+                </li>
+                <li>
+                  <a href="/pages/settings-personalization.html" data-nav="settings-personalization" class="settings-nav-link active" aria-current="page">Personalization</a>
+                </li>
+                <li>
+                  <a href="/pages/settings-general.html" data-nav="settings-general" class="settings-nav-link">General</a>
+                </li>
+              </ul>
+            </nav>
+          </aside>
+
+          <div class="settings-content stack">
+            <section class="card personalization-preview-card" id="settings-personalization-preview">
+              <div class="card-header">
+                <h2>Live Preview</h2>
+                <span class="personalization-preview-tag">Sample course</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Course</th>
+                      <th>Load</th>
+                      <th>Grade</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Algorithms &amp; Data Structures</td>
+                      <td id="preview-credits-cell">9 CFU</td>
+                      <td id="preview-grade-cell" class="course-status-passed">28/30</td>
+                      <td class="course-status-passed">Passed</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section class="card" id="settings-personalization-theme">
+              <div class="card-header">
+                <h2>Theme</h2>
+              </div>
+              <p class="settings-section-desc">
+                Choose a Light or Dark palette for the workspace.
+              </p>
+              <div id="pref-theme-options" class="personalization-options" role="group" aria-label="Theme selection">
+                <button type="button" class="personalization-option-btn" data-pref-theme="light" aria-pressed="false">
+                  <span class="personalization-option-title">Light</span>
+                  <span class="personalization-option-meta">Bright daylight palette</span>
+                </button>
+                <button type="button" class="personalization-option-btn" data-pref-theme="dark" aria-pressed="false">
+                  <span class="personalization-option-title">Dark</span>
+                  <span class="personalization-option-meta">Low-glare dark palette</span>
+                </button>
+              </div>
+            </section>
+
+            <section class="card" id="settings-personalization-spacing">
+              <div class="card-header">
+                <h2>Spacing</h2>
+              </div>
+              <div id="pref-spacing-options" class="personalization-options" role="group" aria-label="Spacing selection">
+                <button type="button" class="personalization-option-btn" data-pref-spacing="compact" aria-pressed="false">
+                  <span class="personalization-option-title">Compact</span>
+                  <span class="personalization-option-meta">Tighter padding, more rows</span>
+                </button>
+                <button type="button" class="personalization-option-btn" data-pref-spacing="default" aria-pressed="false">
+                  <span class="personalization-option-title">Default</span>
+                  <span class="personalization-option-meta">Standard workspace rhythm</span>
+                </button>
+                <button type="button" class="personalization-option-btn" data-pref-spacing="large" aria-pressed="false">
+                  <span class="personalization-option-title">Large</span>
+                  <span class="personalization-option-meta">Roomier gaps and padding</span>
+                </button>
+              </div>
+            </section>
+
+            <section class="card" id="settings-personalization-font">
+              <div class="card-header">
+                <h2>Font Personalization</h2>
+              </div>
+
+              <div class="personalization-group">
+                <h3 class="personalization-group-label">Font Family</h3>
+                <div id="pref-font-family-options" class="personalization-options" role="group" aria-label="Font family selection">
+                  <button type="button" class="personalization-option-btn" data-pref-font-family="serif" aria-pressed="false">
+                    <span class="personalization-option-title font-sample-serif">Classic Serif</span>
+                    <span class="personalization-option-meta font-sample-serif">Aa Bb Cc · Editorial default</span>
+                  </button>
+                  <button type="button" class="personalization-option-btn" data-pref-font-family="sans" aria-pressed="false">
+                    <span class="personalization-option-title font-sample-sans">Clean Sans</span>
+                    <span class="personalization-option-meta font-sample-sans">Aa Bb Cc · System sans-serif</span>
+                  </button>
+                  <button type="button" class="personalization-option-btn" data-pref-font-family="mono" aria-pressed="false">
+                    <span class="personalization-option-title font-sample-mono">Monospace</span>
+                    <span class="personalization-option-meta font-sample-mono">Aa Bb Cc · Fixed-width</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="personalization-group">
+                <h3 class="personalization-group-label">Font Size</h3>
+                <div id="pref-font-size-options" class="personalization-options" role="group" aria-label="Font size selection">
+                  <button type="button" class="personalization-option-btn" data-pref-font-size="small" aria-pressed="false">
+                    <span class="personalization-option-title font-size-sample-small">Small</span>
+                    <span class="personalization-option-meta">14px base text</span>
+                  </button>
+                  <button type="button" class="personalization-option-btn" data-pref-font-size="default" aria-pressed="false">
+                    <span class="personalization-option-title font-size-sample-default">Default</span>
+                    <span class="personalization-option-meta">16px base text</span>
+                  </button>
+                  <button type="button" class="personalization-option-btn" data-pref-font-size="large" aria-pressed="false">
+                    <span class="personalization-option-title font-size-sample-large">Large</span>
+                    <span class="personalization-option-meta">18px base text</span>
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

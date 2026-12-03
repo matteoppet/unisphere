@@ -23,6 +23,8 @@ export default defineConfig(() => {
           assignments: path.resolve(import.meta.dirname || '.', 'pages/assignments.html'),
           squads: path.resolve(import.meta.dirname || '.', 'pages/squads.html'),
           settings: path.resolve(import.meta.dirname || '.', 'pages/settings.html'),
+          settingsPersonalization: path.resolve(import.meta.dirname || '.', 'pages/settings-personalization.html'),
+          settingsGeneral: path.resolve(import.meta.dirname || '.', 'pages/settings-general.html'),
         },
       },
     },

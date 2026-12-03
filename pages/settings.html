@@ -3,18 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>UniSphere - Settings</title>
-    <meta name="description" content="Configure your student profile, cloud sync, and backups." />
-    <script>try{var t=localStorage.getItem('unisphere_theme');if(t!=='light'&&t!=='dark'){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.setAttribute('data-theme',t);}catch(e){}</script>
+    <title>UniSphere - Account Settings</title>
+    <meta name="description" content="Manage your student account profile, cloud sync, and account deletion." />
+    <script>try{var r=document.documentElement;var t=localStorage.getItem('unisphere_theme');if(t!=='light'&&t!=='dark'){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}r.setAttribute('data-theme',t);var sp=localStorage.getItem('unisphere_spacing');r.setAttribute('data-spacing',sp==='compact'||sp==='large'?sp:'default');var ff=localStorage.getItem('unisphere_font_family');r.setAttribute('data-font-family',ff==='sans'||ff==='mono'?ff:'serif');var fs=localStorage.getItem('unisphere_font_size');r.setAttribute('data-font-size',fs==='small'||fs==='large'?fs:'default');}catch(e){}</script>
     <link rel="stylesheet" href="/src/index.css" />
   </head>
   <body>
     <div id="root">
+      <a href="#app-main" class="skip-link">Skip to main content</a>
       <header class="site-header">
         <div class="header-top">
-          <h2>UniSphere</h2>
+          <a href="/pages/dashboard.html" data-nav="dashboard" class="site-brand">UniSphere</a>
           <div class="header-actions">
-            <div id="sync-status" class="sync-status">Ready</div>
+            <div id="sync-status" class="sync-status" role="status" aria-live="polite">Ready</div>
             <button type="button" id="btn-theme-toggle" class="theme-toggle-btn" aria-label="Switch to dark theme">Dark Theme</button>
             <button type="button" id="btn-header-logout" hidden>Log-Out</button>
           </div>
@@ -33,181 +34,79 @@
 
       <hr class="section-divider" />
 
-      <main id="app-main" data-page="settings">
+      <main id="app-main" data-page="settings" tabindex="-1">
         <h1>Settings</h1>
 
-        <div class="grid-2" style="margin-top: 0;">
-          <section class="card">
-            <div class="card-header">
-              <h3>Student &amp; Degree Profile</h3>
-            </div>
-            <form id="form-settings-profile">
-              <div class="form-grid-2">
-                <div class="form-row">
-                  <label for="set-name">Full Name</label>
-                  <input type="text" id="set-name" placeholder="Student Name" />
-                </div>
-                <div class="form-row">
-                  <label for="set-email">Account Email (Firebase Sync Key)</label>
-                  <input type="email" id="set-email" placeholder="student@university.edu" />
-                </div>
-              </div>
+        <div class="settings-layout">
+          <aside class="card settings-sidebar" aria-label="Settings Navigation">
+            <nav aria-label="Settings Sections">
+              <ul class="settings-nav-list">
+                <li>
+                  <a href="/pages/settings.html" data-nav="settings" class="settings-nav-link active" aria-current="page">Account</a>
+                </li>
+                <li>
+                  <a href="/pages/settings-personalization.html" data-nav="settings-personalization" class="settings-nav-link">Personalization</a>
+                </li>
+                <li>
+                  <a href="/pages/settings-general.html" data-nav="settings-general" class="settings-nav-link">General</a>
+                </li>
+              </ul>
+            </nav>
+          </aside>
 
-              <div class="form-row">
-                <label for="set-country">Country / Grading System</label>
-                <select id="set-country">
-                  <option value="IT">Italy (0–30 · /110 · CFU)</option>
-                  <option value="US">United States (A+–F · 4.0 GPA · Credits)</option>
-                  <option value="GB">United Kingdom (0–100% · Honours · Credits)</option>
-                  <option value="DE">Germany (1.0–5.0 · ECTS)</option>
-                  <option value="FR">France (0–20 · Mention · ECTS)</option>
-                  <option value="ES">Spain (0–10 · ECTS)</option>
-                  <option value="NL">Netherlands (1–10 · ECTS)</option>
-                  <option value="CH">Switzerland (1–6 · ECTS)</option>
-                  <option value="CA">Canada (A+–F · 4.0 GPA · Credits)</option>
-                  <option value="AU">Australia (0–100% · WAM / 7-pt GPA · CP)</option>
-                  <option value="CUSTOM">Other / Custom Scale</option>
-                </select>
-                <div id="set-grading-summary" class="grading-summary-badge" aria-live="polite"></div>
-              </div>
-
-              <fieldset id="set-custom-grading" class="custom-grading-panel" hidden>
-                <legend>Custom Grading Scale</legend>
-                <div class="form-grid-2">
-                  <div class="form-row">
-                    <label for="set-custom-country">Country / Region Name</label>
-                    <input type="text" id="set-custom-country" maxlength="60" placeholder="e.g. Brazil, Poland, India" />
-                  </div>
-                  <div class="form-row">
-                    <label for="set-custom-direction">Scale Direction</label>
-                    <select id="set-custom-direction">
-                      <option value="asc">Higher is better (e.g. 0–100)</option>
-                      <option value="desc">Lower is better (e.g. 1.0–5.0)</option>
-                    </select>
-                  </div>
-                </div>
-                <div class="form-grid-3">
-                  <div class="form-row">
-                    <label for="set-custom-min">Min Grade</label>
-                    <input type="number" id="set-custom-min" step="0.1" min="0" max="999" value="0" />
-                  </div>
-                  <div class="form-row">
-                    <label for="set-custom-max">Max Grade</label>
-                    <input type="number" id="set-custom-max" step="0.1" min="1" max="1000" value="100" />
-                  </div>
-                  <div class="form-row">
-                    <label for="set-custom-passing">Passing Grade</label>
-                    <input type="number" id="set-custom-passing" step="0.1" min="0" max="1000" value="50" />
-                  </div>
-                </div>
-                <div class="form-grid-2">
-                  <div class="form-row">
-                    <label for="set-custom-credit-label">Credit Unit Label</label>
-                    <input type="text" id="set-custom-credit-label" maxlength="24" value="Credits" placeholder="e.g. Credits, ECTS, CP" />
-                  </div>
-                  <div class="form-row">
-                    <label for="set-custom-midterm-label">Split Exam Name</label>
-                    <input type="text" id="set-custom-midterm-label" maxlength="32" value="Midterm" placeholder="e.g. Midterm, Parcial" />
-                  </div>
-                </div>
-                <div class="form-row">
-                  <label class="checkbox-inline" for="set-custom-percentage">
-                    <input type="checkbox" id="set-custom-percentage" checked />
-                    <span>Display grades as percentage (%)</span>
-                  </label>
-                </div>
-              </fieldset>
-
-              <div class="form-grid-2">
-                <div class="form-row">
-                  <label for="set-student-id" id="set-student-id-label">Matricola / Student ID</label>
-                  <input type="text" id="set-student-id" placeholder="e.g. 543210" />
-                </div>
-                <div class="form-row">
-                  <label for="set-institution">University / Institution</label>
-                  <input type="text" id="set-institution" placeholder="e.g. Università Roma Tre" />
-                </div>
-              </div>
-
-              <div class="form-grid-2">
-                <div class="form-row">
-                  <label for="set-degree-name">Degree Program</label>
-                  <input type="text" id="set-degree-name" placeholder="e.g. Ingegneria Informatica" />
-                </div>
-                <div class="form-row">
-                  <label for="set-degree-type">Degree Type</label>
-                  <select id="set-degree-type">
-                    <option value="Laurea Triennale">Laurea Triennale (180 CFU)</option>
-                    <option value="Laurea Magistrale">Laurea Magistrale (120 CFU)</option>
-                    <option value="Ciclo Unico">Ciclo Unico (300/360 CFU)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div class="form-grid-3">
-                <div class="form-row">
-                  <label for="set-academic-year">Academic Year</label>
-                  <select id="set-academic-year">
-                    <option value="Year 1">Year 1</option>
-                    <option value="Year 2">Year 2</option>
-                    <option value="Year 3">Year 3</option>
-                    <option value="Year 4">Year 4</option>
-                    <option value="Year 5">Year 5</option>
-                    <option value="Year 6">Year 6</option>
-                  </select>
-                </div>
-                <div class="form-row">
-                  <label for="set-target-cfu" id="set-target-cfu-label">Total Target CFU</label>
-                  <input type="number" id="set-target-cfu" min="30" max="600" value="180" />
-                </div>
-                <div class="form-row">
-                  <label for="set-weekly-goal">Weekly Study Goal (h)</label>
-                  <input type="number" id="set-weekly-goal" min="1" max="100" value="20" />
-                </div>
-              </div>
-
-              <button type="submit">Save Profile &amp; Sync</button>
-            </form>
-          </section>
-
-          <div class="stack">
+          <div class="settings-content stack">
             <section class="card">
               <div class="card-header">
-                <h3>Cloud Sync &amp; Account</h3>
+                <h2>Account Profile</h2>
+              </div>
+              <form id="form-settings-account">
+                <div class="form-grid-2">
+                  <div class="form-row">
+                    <label for="set-name">Full Name</label>
+                    <input type="text" id="set-name" autocomplete="name" placeholder="Student Name" />
+                  </div>
+                  <div class="form-row">
+                    <label for="set-email">Account Email</label>
+                    <input type="email" id="set-email" autocomplete="email" placeholder="student@university.edu" />
+                  </div>
+                </div>
+
+                <div class="form-grid-2">
+                  <div class="form-row">
+                    <label for="set-student-id" id="set-student-id-label">Matricola / Student ID</label>
+                    <input type="text" id="set-student-id" placeholder="e.g. 543210" />
+                  </div>
+                  <div class="form-row">
+                    <label for="set-institution">University / Institution</label>
+                    <input type="text" id="set-institution" placeholder="e.g. Università Roma Tre" />
+                  </div>
+                </div>
+
+                <div id="settings-account-notice" class="notice-box" role="status" aria-live="polite" hidden></div>
+                <button type="submit">Save Account Profile</button>
+              </form>
+            </section>
+
+            <section class="card">
+              <div class="card-header">
+                <h2>Cloud Sync &amp; Account</h2>
               </div>
               <div class="table-wrap">
                 <table>
                   <tbody id="settings-account-tbody"></tbody>
                 </table>
               </div>
+              <div id="settings-sync-notice" class="notice-box" role="status" aria-live="polite" hidden style="margin-top: 12px;"></div>
               <div class="card-toolbar" style="margin-top: 14px;">
                 <button type="button" id="btn-sync-now">Force Cloud Sync Now</button>
-                <button type="button" id="btn-sign-out">Log-Out</button>
-              </div>
-            </section>
-
-            <section class="card">
-              <div class="card-header">
-                <h3>Workspace Backup &amp; Reset</h3>
-              </div>
-              <p style="margin: 0 0 12px 0; font-size: 14px;">
-                Export your entire workspace (courses, logs, assignments, resources, notes) as a JSON file or restore from a backup.
-              </p>
-              <div class="card-toolbar">
-                <button type="button" id="btn-export-json">Export JSON Backup</button>
-                <label for="input-import-json" class="btn-label" style="margin: 0; font-weight: normal;">
-                  Import JSON Backup
-                </label>
-                <input type="file" id="input-import-json" accept=".json" hidden />
-                <button type="button" id="btn-reset-data" class="btn-danger">Reset All Data</button>
               </div>
             </section>
 
             <section class="card danger-zone-card" id="settings-danger-zone">
               <div class="card-header">
-                <h3>Danger Zone — Delete Account</h3>
+                <h2>Danger Zone — Delete Account</h2>
               </div>
-              <p style="margin: 0 0 12px 0; font-size: 14px;">
+              <p class="settings-card-copy">
                 Permanently erase your UniSphere account, academic records, friendships, shared Squad posts/sessions, and Firebase login (GDPR Art. 17). Owned Squads with other members are randomly reassigned to another member; solo Squads are deleted.
               </p>
               <div class="card-toolbar">

@@ -12,6 +12,16 @@ import {
   resolveEffectiveTheme,
   getNextTheme,
   getThemeToggleDisplay,
+  AVAILABLE_THEMES,
+  SPACING_STORAGE_KEY,
+  normalizeSpacingPreference,
+  FONT_FAMILY_STORAGE_KEY,
+  normalizeFontFamilyPreference,
+  FONT_SIZE_STORAGE_KEY,
+  normalizeFontSizePreference,
+  PERSONALIZATION_STORAGE_KEYS,
+  isSettingsRoute,
+  resolveSettingsRouteFromPath,
 } from './uiState.js';
 
 describe('formatSyncStatus (#truthful-sync-status)', () => {
@@ -282,6 +292,8 @@ describe('Theme color-scheme & dark mode palette (#theme-dark-mode)', () => {
       'pages/assignments.html',
       'pages/squads.html',
       'pages/settings.html',
+      'pages/settings-personalization.html',
+      'pages/settings-general.html',
       'pages/privacy.html',
       'pages/terms.html',
     ]) {
@@ -330,5 +342,191 @@ describe('Theme color-scheme & dark mode palette (#theme-dark-mode)', () => {
     assert.ok(darkSection.includes('.course-status-passed'), 'Dark theme CSS must override .course-status-passed');
     assert.match(appJs, /function renderCourseStatusHtml/);
     assert.match(appJs, /course-status-passed/);
+  });
+});
+
+describe('Settings multi-page sidepanel & personalization preferences', () => {
+  it('normalizes spacing, font family, font size, and exposes extensible theme & storage keys', () => {
+    assert.deepEqual(
+      AVAILABLE_THEMES.map((t) => t.id),
+      ['light', 'dark']
+    );
+    assert.equal(normalizeSpacingPreference('compact'), 'compact');
+    assert.equal(normalizeSpacingPreference('large'), 'large');
+    assert.equal(normalizeSpacingPreference('invalid'), 'default');
+
+    assert.equal(normalizeFontFamilyPreference('serif'), 'serif');
+    assert.equal(normalizeFontFamilyPreference('sans'), 'sans');
+    assert.equal(normalizeFontFamilyPreference('mono'), 'mono');
+    assert.equal(normalizeFontFamilyPreference('comic'), 'serif');
+
+    assert.equal(normalizeFontSizePreference('small'), 'small');
+    assert.equal(normalizeFontSizePreference('large'), 'large');
+    assert.equal(normalizeFontSizePreference('huge'), 'default');
+
+    assert.deepEqual(PERSONALIZATION_STORAGE_KEYS, [
+      THEME_STORAGE_KEY,
+      SPACING_STORAGE_KEY,
+      FONT_FAMILY_STORAGE_KEY,
+      FONT_SIZE_STORAGE_KEY,
+    ]);
+  });
+
+  it('resolves and identifies all three settings routes accurately', () => {
+    assert.equal(isSettingsRoute('settings'), true);
+    assert.equal(isSettingsRoute('settings-personalization'), true);
+    assert.equal(isSettingsRoute('settings-general'), true);
+    assert.equal(isSettingsRoute('dashboard'), false);
+
+    assert.equal(resolveSettingsRouteFromPath('/pages/settings.html', ''), 'settings');
+    assert.equal(
+      resolveSettingsRouteFromPath('/pages/settings-personalization.html', ''),
+      'settings-personalization'
+    );
+    assert.equal(
+      resolveSettingsRouteFromPath('/pages/settings-general.html', ''),
+      'settings-general'
+    );
+    assert.equal(resolveSettingsRouteFromPath('/', '#settings-personalization'), 'settings-personalization');
+    assert.equal(resolveSettingsRouteFromPath('/', '#settings-general'), 'settings-general');
+    assert.equal(resolveSettingsRouteFromPath('/pages/dashboard.html', ''), null);
+  });
+
+  it('renders dedicated Account, Personalization, and General settings pages with sidepanel navigation and Vite inputs', () => {
+    const viteConfig = fs.readFileSync(path.resolve('vite.config.ts'), 'utf8');
+    assert.ok(viteConfig.includes('pages/settings.html'));
+    assert.ok(viteConfig.includes('pages/settings-personalization.html'));
+    assert.ok(viteConfig.includes('pages/settings-general.html'));
+
+    const accountHtml = fs.readFileSync(path.resolve('pages/settings.html'), 'utf8');
+    const personalizationHtml = fs.readFileSync(path.resolve('pages/settings-personalization.html'), 'utf8');
+    const generalHtml = fs.readFileSync(path.resolve('pages/settings-general.html'), 'utf8');
+
+    for (const [html, dataPage, activeNav] of [
+      [accountHtml, 'settings', 'data-nav="settings" class="settings-nav-link active" aria-current="page"'],
+      [
+        personalizationHtml,
+        'settings-personalization',
+        'data-nav="settings-personalization" class="settings-nav-link active" aria-current="page"',
+      ],
+      [
+        generalHtml,
+        'settings-general',
+        'data-nav="settings-general" class="settings-nav-link active" aria-current="page"',
+      ],
+    ]) {
+      assert.ok(html.includes(`data-page="${dataPage}"`), `Missing data-page="${dataPage}"`);
+      assert.ok(html.includes('class="settings-layout"'), `${dataPage} must include .settings-layout`);
+      assert.ok(html.includes('class="card settings-sidebar"'), `${dataPage} must include .settings-sidebar`);
+      assert.ok(html.includes('data-nav="settings"'), `${dataPage} sidepanel must link to Account`);
+      assert.ok(
+        html.includes('data-nav="settings-personalization"'),
+        `${dataPage} sidepanel must link to Personalization`
+      );
+      assert.ok(html.includes('data-nav="settings-general"'), `${dataPage} sidepanel must link to General`);
+      assert.ok(html.includes(activeNav), `${dataPage} must mark its active sidepanel link`);
+    }
+
+    // Common accessibility & header quality across all 3 pages
+    for (const [html, label] of [
+      [accountHtml, 'settings'],
+      [personalizationHtml, 'settings-personalization'],
+      [generalHtml, 'settings-general'],
+    ]) {
+      assert.ok(html.includes('class="skip-link"'), `${label} must include .skip-link`);
+      assert.ok(html.includes('class="site-brand"'), `${label} must use .site-brand link in header`);
+      assert.ok(
+        html.includes('id="sync-status" class="sync-status" role="status" aria-live="polite"'),
+        `${label} must expose live status region on #sync-status`
+      );
+      assert.ok(html.includes('tabindex="-1"'), `${label} must set tabindex="-1" on #app-main`);
+    }
+
+    // Account page sections
+    assert.ok(accountHtml.includes('id="form-settings-account"'));
+    assert.ok(accountHtml.includes('id="settings-account-tbody"'));
+    assert.ok(accountHtml.includes('id="settings-danger-zone"'));
+    assert.ok(!accountHtml.includes('id="btn-sign-out"'), 'Duplicate #btn-sign-out should be removed');
+    assert.ok(!accountHtml.includes('id="pref-theme-options"'));
+
+    // Personalization page sections
+    assert.ok(personalizationHtml.includes('id="settings-personalization-preview"'));
+    assert.ok(personalizationHtml.includes('id="pref-theme-options"'));
+    assert.ok(personalizationHtml.includes('data-pref-theme="light"'));
+    assert.ok(personalizationHtml.includes('data-pref-theme="dark"'));
+    assert.ok(personalizationHtml.includes('id="pref-spacing-options"'));
+    assert.ok(personalizationHtml.includes('data-pref-spacing="compact"'));
+    assert.ok(personalizationHtml.includes('data-pref-spacing="default"'));
+    assert.ok(personalizationHtml.includes('data-pref-spacing="large"'));
+    assert.ok(personalizationHtml.includes('id="pref-font-family-options"'));
+    assert.ok(personalizationHtml.includes('data-pref-font-family="serif"'));
+    assert.ok(personalizationHtml.includes('data-pref-font-family="sans"'));
+    assert.ok(personalizationHtml.includes('data-pref-font-family="mono"'));
+    assert.ok(personalizationHtml.includes('id="pref-font-size-options"'));
+    assert.ok(personalizationHtml.includes('data-pref-font-size="small"'));
+    assert.ok(personalizationHtml.includes('data-pref-font-size="default"'));
+    assert.ok(personalizationHtml.includes('data-pref-font-size="large"'));
+
+    // General page sections
+    assert.ok(generalHtml.includes('id="form-settings-general"'));
+    assert.ok(generalHtml.includes('id="set-country"'));
+    assert.ok(generalHtml.includes('id="btn-export-json"'));
+    assert.ok(generalHtml.includes('<button type="button" id="btn-import-json">Import JSON Backup</button>'));
+    assert.ok(
+      generalHtml.includes('id="input-import-json" accept=".json" class="sr-only"'),
+      'Import file input must not use hidden (display:none)'
+    );
+    assert.match(generalHtml, /class="card danger-zone-card"[\s\S]*id="btn-reset-data"/);
+  });
+
+  it('applies pre-paint personalization attributes across workspace HTML pages and defines CSS overrides', () => {
+    for (const htmlFile of [
+      'pages/dashboard.html',
+      'pages/login.html',
+      'pages/courses.html',
+      'pages/logs.html',
+      'pages/assignments.html',
+      'pages/squads.html',
+      'pages/settings.html',
+      'pages/settings-personalization.html',
+      'pages/settings-general.html',
+    ]) {
+      const html = fs.readFileSync(path.resolve(htmlFile), 'utf8');
+      assert.ok(html.includes('unisphere_spacing'), `${htmlFile} must boot spacing preference`);
+      assert.ok(html.includes('unisphere_font_family'), `${htmlFile} must boot font family preference`);
+      assert.ok(html.includes('unisphere_font_size'), `${htmlFile} must boot font size preference`);
+    }
+
+    const css = fs.readFileSync(path.resolve('src/index.css'), 'utf8');
+    const darkSection = css.slice(css.indexOf('html[data-theme="dark"]'));
+    for (const selector of [
+      '.settings-layout',
+      '.settings-sidebar',
+      '.settings-nav-link',
+      '.personalization-option-btn',
+      'html[data-spacing="compact"]',
+      'html[data-spacing="large"]',
+      'html[data-font-family="sans"]',
+      'html[data-font-family="mono"]',
+      'html[data-font-size="small"]',
+      'html[data-font-size="large"]',
+      '@media (max-width: 720px), (pointer: coarse)',
+    ]) {
+      assert.ok(css.includes(selector), `src/index.css must define ${selector}`);
+    }
+    assert.ok(
+      !css.includes('box-shadow: inset 0 0 0 1px #3B77BC') &&
+        !css.includes('box-shadow: inset 0 0 0 1px #5592d6'),
+      'Active personalization buttons should use outline rather than inset colored box-shadow'
+    );
+
+    for (const darkSelector of [
+      '.settings-nav-link',
+      '.settings-nav-link.active',
+      'button.personalization-option-btn',
+      'button.personalization-option-btn.active',
+    ]) {
+      assert.ok(darkSection.includes(darkSelector), `Dark theme CSS must override ${darkSelector}`);
+    }
   });
 });

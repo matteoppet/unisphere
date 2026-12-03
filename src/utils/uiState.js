@@ -160,3 +160,82 @@ export function getThemeToggleDisplay(effectiveTheme) {
     ariaLabel: 'Switch to dark theme',
   };
 }
+
+export const AVAILABLE_THEMES = [
+  { id: 'light', label: 'Light', description: 'Clean bright workspace' },
+  { id: 'dark', label: 'Dark', description: 'Low-glare dark workspace' },
+];
+
+export const SPACING_STORAGE_KEY = 'unisphere_spacing';
+export const AVAILABLE_SPACINGS = ['compact', 'default', 'large'];
+
+/**
+ * Normalizes a persisted spacing preference ('compact' | 'default' | 'large'), defaulting to 'default'.
+ */
+export function normalizeSpacingPreference(value) {
+  return AVAILABLE_SPACINGS.includes(value) ? value : 'default';
+}
+
+export const FONT_FAMILY_STORAGE_KEY = 'unisphere_font_family';
+export const AVAILABLE_FONT_FAMILIES = ['serif', 'sans', 'mono'];
+
+/**
+ * Normalizes a persisted font family preference ('serif' | 'sans' | 'mono'), defaulting to 'serif'.
+ */
+export function normalizeFontFamilyPreference(value) {
+  return AVAILABLE_FONT_FAMILIES.includes(value) ? value : 'serif';
+}
+
+export const FONT_SIZE_STORAGE_KEY = 'unisphere_font_size';
+export const AVAILABLE_FONT_SIZES = ['small', 'default', 'large'];
+
+/**
+ * Normalizes a persisted font size preference ('small' | 'default' | 'large'), defaulting to 'default'.
+ */
+export function normalizeFontSizePreference(value) {
+  return AVAILABLE_FONT_SIZES.includes(value) ? value : 'default';
+}
+
+export const PERSONALIZATION_STORAGE_KEYS = [
+  THEME_STORAGE_KEY,
+  SPACING_STORAGE_KEY,
+  FONT_FAMILY_STORAGE_KEY,
+  FONT_SIZE_STORAGE_KEY,
+];
+
+export const SETTINGS_ROUTES = [
+  'settings',
+  'settings-personalization',
+  'settings-general',
+];
+
+/**
+ * Returns true if the given route belongs to any Settings sub-page.
+ */
+export function isSettingsRoute(route) {
+  return SETTINGS_ROUTES.includes(route);
+}
+
+/**
+ * Resolves a Settings route from a location pathname and hash, or returns null if not a Settings route.
+ */
+export function resolveSettingsRouteFromPath(pathname = '', hash = '') {
+  const cleanPath = String(pathname || '').toLowerCase();
+  const cleanHash = String(hash || '').replace(/^#/, '').trim().toLowerCase();
+
+  if (cleanPath.endsWith('/settings-personalization.html') || cleanHash === 'settings-personalization') {
+    return 'settings-personalization';
+  }
+  if (cleanPath.endsWith('/settings-general.html') || cleanHash === 'settings-general') {
+    return 'settings-general';
+  }
+  if (
+    cleanPath.endsWith('/settings.html') ||
+    cleanPath.endsWith('/settings-account.html') ||
+    cleanHash === 'settings' ||
+    cleanHash === 'settings-account'
+  ) {
+    return 'settings';
+  }
+  return null;
+}
