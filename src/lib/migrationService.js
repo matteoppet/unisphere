@@ -17,6 +17,7 @@ import { syncFriendProfileAndLookup } from './squadService.js';
 
 const ALLOWED_LEGACY_USER_KEYS = new Set([
   'uid', 'authUid', 'email', 'name', 'studentId', 'authProvider', 'emailVerified',
+  'country', 'customGrading',
   'degreeLevel', 'degreeName', 'degreeType', 'totalTargetCFU', 'enrolledYear', 'academicYear',
   'institution', 'status', 'currentSession', 'weeklyGoalHours', 'avatarUrl', 'logoUrl',
   'thesisPointsExpected', 'courses', 'studyLogs', 'assignments', 'quickNotes', 'checklist',

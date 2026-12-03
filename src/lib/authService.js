@@ -1,4 +1,11 @@
 import { clampExamGradeValue } from '../utils/grades.js';
+import {
+  DEFAULT_COUNTRY_CODE,
+  COUNTRY_PRESET_MAP,
+  resolveGradingSystem,
+  sanitizeCustomGrading,
+  parseGradeInput,
+} from '../utils/gradingSystems.js';
 export { sanitizeGoalItem, normalizeGoalsList } from '../utils/checklist.js';
 
 const PBKDF2_ITERATIONS = 100000;
@@ -525,8 +532,30 @@ export function sanitizeStudyLogItem(raw) {
  * Sanitizes an Assignment/Exam item from form submission or JSON/Firestore restoration.
  * Never includes properties with `undefined` values so Firestore `setDoc()` never throws.
  */
-export function sanitizeAssignmentItem(raw) {
+function resolveSanitizedAssignmentGrade(rawVal, sys, clampOutOfRange) {
+  if (rawVal === undefined || rawVal === null || String(rawVal).trim() === '') {
+    return null;
+  }
+  if (clampOutOfRange) {
+    return clampExamGradeValue(rawVal, sys);
+  }
+  const parsed = parseGradeInput(rawVal, sys);
+  if (parsed.valid && !parsed.isEmpty) {
+    return parsed.value;
+  }
+  if (parsed.outOfRange) {
+    const num = typeof rawVal === 'number' ? rawVal : Number(String(rawVal).trim().replace(',', '.'));
+    if (Number.isFinite(num) && num >= 0 && num <= 1000) {
+      return Math.round(num * 100) / 100;
+    }
+  }
+  return null;
+}
+
+export function sanitizeAssignmentItem(raw, options = {}) {
   if (!raw || typeof raw !== 'object') return null;
+  const sys = resolveGradingSystem(options?.gradingSystem);
+  const clampOutOfRange = options?.clampOutOfRange !== false;
   const courseName = sanitizeTextInput(raw.courseName, 120);
   if (!courseName) return null;
   const allowedTypes = ['Exam', 'Midterm', 'Project', 'Reading', 'Final', 'Oral', 'Assignment'];
@@ -552,16 +581,19 @@ export function sanitizeAssignmentItem(raw) {
     notes,
   };
 
-  const cleanGrade = clampExamGradeValue(raw.grade);
+  const cleanGrade = resolveSanitizedAssignmentGrade(raw.grade, sys, clampOutOfRange);
   if (cleanGrade !== null) {
     cleaned.grade = cleanGrade;
   }
 
   if (Array.isArray(raw.examParts) && raw.examParts.length > 0) {
     cleaned.examParts = raw.examParts.slice(0, 2).map((part, idx) => {
-      const pGrade = clampExamGradeValue(part?.grade);
+      const pGrade = resolveSanitizedAssignmentGrade(part?.grade, sys, clampOutOfRange);
       const cleanPart = {
-        label: sanitizeTextInput(part?.label || `Esonero ${idx + 1}`, 40),
+        label: sanitizeTextInput(
+          part?.label || sys.midtermPartLabels[idx] || `Part ${idx + 1}`,
+          40
+        ),
       };
       if (pGrade !== null) {
         cleanPart.grade = pGrade;
@@ -720,6 +752,8 @@ export function sanitizeUserProfile(rawProfile, fallbackProfile = {}, lockedEmai
     'name',
     'studentId',
     'email',
+    'country',
+    'customGrading',
     'degreeLevel',
     'degreeName',
     'degreeType',
@@ -760,7 +794,19 @@ export function sanitizeUserProfile(rawProfile, fallbackProfile = {}, lockedEmai
   const clean = { ...fallbackProfile };
   for (const key of allowedFields) {
     if (Object.prototype.hasOwnProperty.call(rawProfile, key) && rawProfile[key] !== undefined) {
-      if (key in stringFields && typeof rawProfile[key] === 'string') {
+      if (key === 'country') {
+        const upper = String(rawProfile.country || '')
+          .trim()
+          .toUpperCase();
+        clean.country =
+          upper in COUNTRY_PRESET_MAP
+            ? upper
+            : fallbackProfile.country || DEFAULT_COUNTRY_CODE;
+      } else if (key === 'customGrading') {
+        clean.customGrading = rawProfile.customGrading
+          ? sanitizeCustomGrading(rawProfile.customGrading)
+          : null;
+      } else if (key in stringFields && typeof rawProfile[key] === 'string') {
         clean[key] = sanitizeTextInput(rawProfile[key], stringFields[key]);
       } else if (key === 'email' && typeof rawProfile[key] === 'string') {
         clean.email = sanitizeEmailInput(rawProfile[key]) || fallbackProfile.email || '';
@@ -770,6 +816,9 @@ export function sanitizeUserProfile(rawProfile, fallbackProfile = {}, lockedEmai
         clean[key] = rawProfile[key];
       }
     }
+  }
+  if (clean.country && clean.country !== 'CUSTOM' && 'customGrading' in clean) {
+    clean.customGrading = null;
   }
   if (lockedEmail) {
     clean.email = sanitizeEmailInput(lockedEmail) || String(lockedEmail).trim().toLowerCase();

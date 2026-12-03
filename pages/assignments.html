@@ -104,7 +104,7 @@
             </div>
           </div>
           <div id="assignment-single-grade-panel" class="form-row">
-            <label for="assignment-grade">Grade (0–30)</label>
+            <label for="assignment-grade" id="assignment-grade-label">Grade (0–30)</label>
             <input
               type="text"
               id="assignment-grade"
@@ -115,7 +115,7 @@
           <div id="assignment-midterm-grades-panel" class="form-row" hidden>
             <div class="form-grid-2">
               <div>
-                <label for="assignment-esonero1" class="log-sublabel">Esonero 1 (0–30)</label>
+                <label for="assignment-esonero1" id="assignment-esonero1-label" class="log-sublabel">Esonero 1 (0–30)</label>
                 <input
                   type="text"
                   id="assignment-esonero1"
@@ -124,7 +124,7 @@
                 />
               </div>
               <div>
-                <label for="assignment-esonero2" class="log-sublabel">Esonero 2 (0–30)</label>
+                <label for="assignment-esonero2" id="assignment-esonero2-label" class="log-sublabel">Esonero 2 (0–30)</label>
                 <input
                   type="text"
                   id="assignment-esonero2"
@@ -137,6 +137,7 @@
               Average Grade: -
             </div>
           </div>
+          <datalist id="grade-suggestions"></datalist>
           <div class="form-row assignment-completed-row">
             <label class="checkbox-inline" for="assignment-completed">
               <input type="checkbox" id="assignment-completed" />
@@ -189,7 +190,7 @@
               </select>
             </div>
             <div class="form-row">
-              <label for="course-cfu">CFU</label>
+              <label for="course-cfu" id="course-cfu-label">CFU</label>
               <input type="number" id="course-cfu" min="1" max="60" value="6" required />
             </div>
           </div>
@@ -200,6 +201,9 @@
                 <option value="1">Year 1</option>
                 <option value="2">Year 2</option>
                 <option value="3">Year 3</option>
+                <option value="4">Year 4</option>
+                <option value="5">Year 5</option>
+                <option value="6">Year 6</option>
               </select>
             </div>
             <div class="form-row">

@@ -53,9 +53,74 @@
                 </div>
               </div>
 
+              <div class="form-row">
+                <label for="set-country">Country / Grading System</label>
+                <select id="set-country">
+                  <option value="IT">Italy (0–30 · /110 · CFU)</option>
+                  <option value="US">United States (A+–F · 4.0 GPA · Credits)</option>
+                  <option value="GB">United Kingdom (0–100% · Honours · Credits)</option>
+                  <option value="DE">Germany (1.0–5.0 · ECTS)</option>
+                  <option value="FR">France (0–20 · Mention · ECTS)</option>
+                  <option value="ES">Spain (0–10 · ECTS)</option>
+                  <option value="NL">Netherlands (1–10 · ECTS)</option>
+                  <option value="CH">Switzerland (1–6 · ECTS)</option>
+                  <option value="CA">Canada (A+–F · 4.0 GPA · Credits)</option>
+                  <option value="AU">Australia (0–100% · WAM / 7-pt GPA · CP)</option>
+                  <option value="CUSTOM">Other / Custom Scale</option>
+                </select>
+                <div id="set-grading-summary" class="grading-summary-badge" aria-live="polite"></div>
+              </div>
+
+              <fieldset id="set-custom-grading" class="custom-grading-panel" hidden>
+                <legend>Custom Grading Scale</legend>
+                <div class="form-grid-2">
+                  <div class="form-row">
+                    <label for="set-custom-country">Country / Region Name</label>
+                    <input type="text" id="set-custom-country" maxlength="60" placeholder="e.g. Brazil, Poland, India" />
+                  </div>
+                  <div class="form-row">
+                    <label for="set-custom-direction">Scale Direction</label>
+                    <select id="set-custom-direction">
+                      <option value="asc">Higher is better (e.g. 0–100)</option>
+                      <option value="desc">Lower is better (e.g. 1.0–5.0)</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="form-grid-3">
+                  <div class="form-row">
+                    <label for="set-custom-min">Min Grade</label>
+                    <input type="number" id="set-custom-min" step="0.1" min="0" max="999" value="0" />
+                  </div>
+                  <div class="form-row">
+                    <label for="set-custom-max">Max Grade</label>
+                    <input type="number" id="set-custom-max" step="0.1" min="1" max="1000" value="100" />
+                  </div>
+                  <div class="form-row">
+                    <label for="set-custom-passing">Passing Grade</label>
+                    <input type="number" id="set-custom-passing" step="0.1" min="0" max="1000" value="50" />
+                  </div>
+                </div>
+                <div class="form-grid-2">
+                  <div class="form-row">
+                    <label for="set-custom-credit-label">Credit Unit Label</label>
+                    <input type="text" id="set-custom-credit-label" maxlength="24" value="Credits" placeholder="e.g. Credits, ECTS, CP" />
+                  </div>
+                  <div class="form-row">
+                    <label for="set-custom-midterm-label">Split Exam Name</label>
+                    <input type="text" id="set-custom-midterm-label" maxlength="32" value="Midterm" placeholder="e.g. Midterm, Parcial" />
+                  </div>
+                </div>
+                <div class="form-row">
+                  <label class="checkbox-inline" for="set-custom-percentage">
+                    <input type="checkbox" id="set-custom-percentage" checked />
+                    <span>Display grades as percentage (%)</span>
+                  </label>
+                </div>
+              </fieldset>
+
               <div class="form-grid-2">
                 <div class="form-row">
-                  <label for="set-student-id">Matricola / Student ID</label>
+                  <label for="set-student-id" id="set-student-id-label">Matricola / Student ID</label>
                   <input type="text" id="set-student-id" placeholder="e.g. 543210" />
                 </div>
                 <div class="form-row">
@@ -86,11 +151,14 @@
                     <option value="Year 1">Year 1</option>
                     <option value="Year 2">Year 2</option>
                     <option value="Year 3">Year 3</option>
+                    <option value="Year 4">Year 4</option>
+                    <option value="Year 5">Year 5</option>
+                    <option value="Year 6">Year 6</option>
                   </select>
                 </div>
                 <div class="form-row">
-                  <label for="set-target-cfu">Total Target CFU</label>
-                  <input type="number" id="set-target-cfu" min="30" max="360" value="180" />
+                  <label for="set-target-cfu" id="set-target-cfu-label">Total Target CFU</label>
+                  <input type="number" id="set-target-cfu" min="30" max="600" value="180" />
                 </div>
                 <div class="form-row">
                   <label for="set-weekly-goal">Weekly Study Goal (h)</label>

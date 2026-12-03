@@ -1,10 +1,30 @@
-export function getExamResult(parts) {
-  if (!parts || parts.length !== 2 || parts.some((part) => typeof part.grade !== 'number')) {
+import {
+  resolveGradingSystem,
+  parseGradeInput,
+  isGradeInRange,
+  isGradePassing,
+  formatGradeValue,
+  formatAveragePrimary,
+  computeSecondarySummary,
+} from './gradingSystems.js';
+
+export function getExamResult(parts, gradingSystem) {
+  const sys = resolveGradingSystem(gradingSystem);
+  if (
+    !parts ||
+    parts.length !== 2 ||
+    parts.some((part) => typeof part?.grade !== 'number' || !Number.isFinite(part.grade))
+  ) {
     return null;
   }
   const grades = parts.map((part) => part.grade);
-  if (grades.some((grade) => grade < 18)) return null;
-  return Math.round(((grades[0] + grades[1]) / 2) * 100) / 100;
+  if (grades.some((grade) => !isGradeInRange(grade, sys))) return null;
+  if (sys.requirePassingParts && grades.some((grade) => !isGradePassing(grade, sys))) {
+    return null;
+  }
+  const avg = Math.round(((grades[0] + grades[1]) / 2) * 100) / 100;
+  if (!sys.includeFailingInAverage && !isGradePassing(avg, sys)) return null;
+  return avg;
 }
 
 const EXAM_MONTH_NAMES = [
@@ -63,23 +83,24 @@ function parseNormalizedDecimal(val) {
 }
 
 /**
- * Parses a numeric or comma/dot decimal grade, clamping it to [0, 30] with 2-decimal precision.
+ * Parses a numeric, comma/dot decimal, or letter grade, clamping numeric values to the active scale bounds.
  */
-export function clampExamGradeValue(val) {
+export function clampExamGradeValue(val, gradingSystem) {
+  const sys = resolveGradingSystem(gradingSystem);
+  const parsed = parseGradeInput(val, sys);
+  if (parsed.isEmpty) return null;
+  if (parsed.valid) return parsed.value;
   const num = parseNormalizedDecimal(val);
   if (num === null) return null;
-  return Math.round(Math.min(30, Math.max(0, num)) * 100) / 100;
+  return Math.round(Math.min(sys.max, Math.max(sys.min, num)) * 100) / 100;
 }
 
 /**
- * Validates user text input for optional grade fields (empty, or decimal 0..30 with '.' or ',').
+ * Validates user text input for optional grade fields against the active grading system.
  */
-export function isValidGradeInput(rawVal) {
-  if (rawVal === undefined || rawVal === null) return true;
-  const trimmed = String(rawVal).trim();
-  if (!trimmed) return true;
-  const num = parseNormalizedDecimal(trimmed);
-  return num !== null && num >= 0 && num <= 30;
+export function isValidGradeInput(rawVal, gradingSystem) {
+  const sys = resolveGradingSystem(gradingSystem);
+  return parseGradeInput(rawVal, sys).valid;
 }
 
 /**
@@ -111,34 +132,75 @@ export function normalizeAssignmentType(type) {
   return 'Exam';
 }
 
-function buildGradePart(label, rawVal) {
-  const clamped = clampExamGradeValue(rawVal);
+function buildGradePart(label, rawVal, sys) {
+  const parsed = parseGradeInput(rawVal, sys);
+  if (parsed.isEmpty) {
+    return {
+      label,
+      value: null,
+      displayText: sys.ungradedText,
+      status: 'ungraded',
+    };
+  }
+  if (parsed.valid && parsed.value !== null) {
+    const val = parsed.value;
+    return {
+      label,
+      value: val,
+      displayText: formatGradeValue(val, sys),
+      status: isGradePassing(val, sys) ? 'pass' : 'fail',
+    };
+  }
+  if (parsed.outOfRange) {
+    const rawNum = parseNormalizedDecimal(rawVal);
+    return {
+      label,
+      value: null,
+      rawOutOfScale: rawNum,
+      displayText: `${rawNum} (other scale)`,
+      status: 'ungraded',
+      isOutOfScale: true,
+    };
+  }
   return {
     label,
-    value: clamped,
-    displayText: clamped !== null ? `${clamped}/30` : '0/30',
-    status: clamped === null ? 'ungraded' : clamped >= 18 ? 'pass' : 'fail',
+    value: null,
+    displayText: sys.ungradedText,
+    status: 'ungraded',
   };
 }
 
+function resolvePartLabel(rawLabel, idx, sys) {
+  const clean = typeof rawLabel === 'string' ? rawLabel.trim() : '';
+  if (!clean) return sys.midtermPartLabels[idx];
+  if (sys.code !== 'IT' && (clean === 'Esonero 1' || clean === 'Esonero 2')) {
+    return sys.midtermPartLabels[idx];
+  }
+  return clean;
+}
+
 /**
- * Computes structured display grade parts (0/30 or 0/30 - 0/30), pass/fail/ungraded states, and averages.
+ * Computes structured display grade parts, pass/fail/ungraded states, and averages for the active grading system.
  */
-export function getAssignmentDisplayGrade(item = {}) {
+export function getAssignmentDisplayGrade(item = {}, gradingSystem) {
+  const sys = resolveGradingSystem(gradingSystem);
   const normalizedType = normalizeAssignmentType(item?.type);
   const rawParts = Array.isArray(item?.examParts) ? item.examParts : [];
   const isSplit = normalizedType === 'Midterm' || rawParts.length > 0;
 
   if (isSplit) {
-    const part1 = buildGradePart(rawParts[0]?.label || 'Esonero 1', rawParts[0]?.grade);
-    const part2 = buildGradePart(rawParts[1]?.label || 'Esonero 2', rawParts[1]?.grade);
+    const part1 = buildGradePart(resolvePartLabel(rawParts[0]?.label, 0, sys), rawParts[0]?.grade, sys);
+    const part2 = buildGradePart(resolvePartLabel(rawParts[1]?.label, 1, sys), rawParts[1]?.grade, sys);
     const parts = [part1, part2];
-    const partsText = `E1: ${part1.value !== null ? part1.value : '-'} · E2: ${part2.value !== null ? part2.value : '-'}`;
+    const p1Short = part1.value !== null ? formatGradeValue(part1.value, sys, { forInput: true }) : '-';
+    const p2Short = part2.value !== null ? formatGradeValue(part2.value, sys, { forInput: true }) : '-';
+    const partsText = `${sys.midtermPartShortPrefixes[0]}: ${p1Short} · ${sys.midtermPartShortPrefixes[1]}: ${p2Short}`;
     const text = `${part1.displayText} - ${part2.displayText}`;
+    const isOutOfScale = Boolean(part1.isOutOfScale || part2.isOutOfScale);
 
     if (part1.value !== null && part2.value !== null) {
       const avg = Math.round(((part1.value + part2.value) / 2) * 100) / 100;
-      const avgStatus = avg >= 18 ? 'pass' : 'fail';
+      const avgStatus = isGradePassing(avg, sys) ? 'pass' : 'fail';
       return {
         isSplit: true,
         value: avg,
@@ -146,9 +208,10 @@ export function getAssignmentDisplayGrade(item = {}) {
         isPass: avgStatus === 'pass',
         isFail: avgStatus === 'fail',
         isPending: false,
+        isOutOfScale: false,
         partsText,
         averageValue: avg,
-        averageText: `${avg}/30`,
+        averageText: formatGradeValue(avg, sys),
         averageStatus: avgStatus,
         parts,
       };
@@ -160,7 +223,8 @@ export function getAssignmentDisplayGrade(item = {}) {
       text,
       isPass: false,
       isFail: false,
-      isPending: true,
+      isPending: !isOutOfScale,
+      isOutOfScale,
       partsText,
       averageValue: null,
       averageText: '-',
@@ -169,14 +233,16 @@ export function getAssignmentDisplayGrade(item = {}) {
     };
   }
 
-  const singlePart = buildGradePart('Grade', item?.grade);
+  const singlePart = buildGradePart('Grade', item?.grade, sys);
+  const isOutOfScale = Boolean(singlePart.isOutOfScale);
   return {
     isSplit: false,
     value: singlePart.value,
     text: singlePart.displayText,
     isPass: singlePart.status === 'pass',
     isFail: singlePart.status === 'fail',
-    isPending: singlePart.status === 'ungraded',
+    isPending: singlePart.status === 'ungraded' && !isOutOfScale,
+    isOutOfScale,
     partsText: '',
     averageValue: singlePart.value,
     averageText: singlePart.value !== null ? singlePart.displayText : '-',
@@ -325,26 +391,31 @@ export function isExamType(type) {
   return ['Midterm', 'Exam', 'Final', 'Oral'].includes(type);
 }
 
-export function getItemExamGrade(item) {
-  if (item.examParts && item.examParts.length === 2) {
-    return getExamResult(item.examParts);
+export function getItemExamGrade(item, gradingSystem) {
+  const sys = resolveGradingSystem(gradingSystem);
+  if (item?.examParts && item.examParts.length === 2) {
+    return getExamResult(item.examParts, sys);
   }
-  if (typeof item.grade === 'number' && !Number.isNaN(item.grade) && item.grade >= 18) {
-    return Math.min(30, Math.max(18, item.grade));
+  if (typeof item?.grade === 'number' && !Number.isNaN(item.grade) && isGradeInRange(item.grade, sys)) {
+    if (!sys.includeFailingInAverage && !isGradePassing(item.grade, sys)) {
+      return null;
+    }
+    return Math.round(item.grade * 100) / 100;
   }
   return null;
 }
 
-export function calculateMediaGrades(assignments = [], courses = []) {
+export function calculateMediaGrades(assignments = [], courses = [], gradingSystem) {
+  const sys = resolveGradingSystem(gradingSystem);
   const gradedExams = [];
 
   for (const item of assignments) {
-    const grade = getItemExamGrade(item);
+    const grade = getItemExamGrade(item, sys);
     if (grade === null) continue;
 
     const course = findCourseForName(courses, item.courseName);
 
-    const cfu = course && course.cfu > 0 ? course.cfu : 6;
+    const cfu = course && course.cfu > 0 ? course.cfu : sys.defaultCourseCredits;
     const isSplit = Boolean(item.examParts && item.examParts.length === 2);
 
     gradedExams.push({
@@ -360,6 +431,9 @@ export function calculateMediaGrades(assignments = [], courses = []) {
       weightedAverage: null,
       arithmeticAverage: null,
       laureaBase: null,
+      secondarySummary: { value: null, text: '-', shortText: '-' },
+      primaryAverageText: sys.emptyAverageText,
+      secondarySummaryText: '-',
       gradedExamsCount: 0,
       totalGradedCFU: 0,
       exams: [],
@@ -374,13 +448,16 @@ export function calculateMediaGrades(assignments = [], courses = []) {
     totalGradedCFU > 0 ? Math.round((weightedSum / totalGradedCFU) * 100) / 100 : null;
   const arithmeticAverage = Math.round((arithmeticSum / gradedExams.length) * 100) / 100;
 
-  const laureaBase =
-    weightedAverage !== null ? Math.round(((weightedAverage * 110) / 30) * 100) / 100 : null;
+  const secondarySummary = computeSecondarySummary(gradedExams, weightedAverage, sys);
+  const laureaBase = sys.code === 'IT' ? secondarySummary.value : null;
 
   return {
     weightedAverage,
     arithmeticAverage,
     laureaBase,
+    secondarySummary,
+    primaryAverageText: formatAveragePrimary(weightedAverage, sys),
+    secondarySummaryText: secondarySummary.text,
     gradedExamsCount: gradedExams.length,
     totalGradedCFU,
     exams: gradedExams,

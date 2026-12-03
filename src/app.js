@@ -112,9 +112,22 @@ import {
   sortAssignmentsForTable,
   shouldRenderCompletedDivider,
   findCourseForName,
-  clampExamGradeValue,
   isValidGradeInput,
 } from './utils/grades.js';
+import {
+  COUNTRY_PRESETS,
+  DEFAULT_COUNTRY_CODE,
+  DEFAULT_CUSTOM_GRADING,
+  resolveGradingSystem,
+  sanitizeCustomGrading,
+  validateCustomGradingInput,
+  parseGradeInput,
+  isGradePassing,
+  formatGradeValue,
+  formatDashboardGradeSummary,
+  getGradeValidationError,
+  formatScaleSummary,
+} from './utils/gradingSystems.js';
 import {
   sanitizeGoalItem,
   normalizeGoalsList,
@@ -144,6 +157,8 @@ const STORAGE_KEY = 'unisphere_workspace';
 const INITIAL_PROFILE = {
   name: '',
   studentId: '',
+  country: DEFAULT_COUNTRY_CODE,
+  customGrading: null,
   degreeName: '',
   degreeType: 'Laurea Triennale',
   status: 'Enrolled',
@@ -189,9 +204,11 @@ function sanitizeStudyLogList(list) {
     .filter(Boolean);
 }
 
-function sanitizeAssignmentList(list) {
+function sanitizeAssignmentList(list, gradingSystem = DEFAULT_COUNTRY_CODE) {
   if (!Array.isArray(list)) return [];
-  return list.map((item) => sanitizeAssignmentItem(item)).filter(Boolean);
+  return list
+    .map((item) => sanitizeAssignmentItem(item, { gradingSystem, clampOutOfRange: false }))
+    .filter(Boolean);
 }
 
 function formatStatusLabel(status) {
@@ -282,11 +299,17 @@ export function initApp() {
       const saved = localStorage.getItem(`${STORAGE_KEY}_assignments`);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return sanitizeAssignmentList(parsed);
+        if (Array.isArray(parsed)) {
+          return sanitizeAssignmentList(parsed, resolveGradingSystem(profile));
+        }
       }
     } catch {}
     return [];
   })();
+
+  function getActiveGradingSystem() {
+    return resolveGradingSystem(profile);
+  }
 
   let quickNotes = (() => {
     try {
@@ -664,7 +687,7 @@ export function initApp() {
     }
 
     if (Array.isArray(data.assignments)) {
-      assignments = sanitizeAssignmentList(data.assignments);
+      assignments = sanitizeAssignmentList(data.assignments, getActiveGradingSystem());
     }
     if (typeof data.quickNotes === 'string' && !quickNotesDirty) {
       quickNotes = sanitizeTextInput(data.quickNotes, 5000, true);
@@ -798,7 +821,7 @@ export function initApp() {
             if (Array.isArray(existingData?.assignments) && existingData.assignments.length > 0) {
               assignments = mergeRemoteItemsById(
                 assignments,
-                sanitizeAssignmentList(existingData.assignments)
+                sanitizeAssignmentList(existingData.assignments, getActiveGradingSystem())
               );
             }
             if (Array.isArray(existingData?.checklist) || typeof existingData?.checklist === 'string') {
@@ -822,14 +845,21 @@ export function initApp() {
       }
 
       const writeTimestamp = Date.now();
+      const activeSystem = getActiveGradingSystem();
       const payload = stripUndefinedDeep({
         name: profile.name || '',
         studentId: profile.studentId || '',
         email: targetEmail.toLowerCase().trim(),
+        country: profile.country || DEFAULT_COUNTRY_CODE,
+        customGrading:
+          profile.country === 'CUSTOM' ? sanitizeCustomGrading(profile.customGrading) : null,
         degreeLevel: profile.degreeLevel || '',
         degreeName: profile.degreeName || '',
-        degreeType: profile.degreeType || 'Laurea Triennale',
-        totalTargetCFU: Number(profile.totalTargetCFU) || 180,
+        degreeType: profile.degreeType || activeSystem.degreeTypes[0]?.value || 'Laurea Triennale',
+        totalTargetCFU: Math.min(
+          600,
+          Math.max(30, Number(profile.totalTargetCFU) || activeSystem.defaultTargetCredits)
+        ),
         enrolledYear: profile.enrolledYear ?? '',
         academicYear: profile.academicYear || 'Year 1',
         institution: profile.institution || '',
@@ -841,7 +871,7 @@ export function initApp() {
         thesisPointsExpected: Number(profile.thesisPointsExpected) || 0,
         courses: sanitizeCourseList(courses),
         studyLogs: sanitizeStudyLogList(studyLogs),
-        assignments: sanitizeAssignmentList(assignments),
+        assignments: sanitizeAssignmentList(assignments, activeSystem),
         quickNotes: typeof quickNotes === 'string' ? quickNotes : '',
         checklist: normalizeGoalsList(checklist),
         resourceLinks: sanitizeResourceLinksList(resourceLinks),
@@ -1403,6 +1433,197 @@ export function initApp() {
     }
   }
 
+  function readCustomGradingFromPrefix(prefix) {
+    return {
+      countryName: document.getElementById(`${prefix}-custom-country`)?.value || '',
+      direction: document.getElementById(`${prefix}-custom-direction`)?.value || 'asc',
+      min: document.getElementById(`${prefix}-custom-min`)?.value ?? '',
+      max: document.getElementById(`${prefix}-custom-max`)?.value ?? '',
+      passing: document.getElementById(`${prefix}-custom-passing`)?.value ?? '',
+      isPercentage: Boolean(document.getElementById(`${prefix}-custom-percentage`)?.checked),
+      creditLabel: document.getElementById(`${prefix}-custom-credit-label`)?.value || '',
+      midtermLabel: document.getElementById(`${prefix}-custom-midterm-label`)?.value || '',
+    };
+  }
+
+  function writeCustomGradingToPrefix(prefix, customRaw) {
+    const cg = sanitizeCustomGrading(customRaw || DEFAULT_CUSTOM_GRADING);
+    const setVal = (suffix, val) => {
+      const el = document.getElementById(`${prefix}-${suffix}`);
+      if (el && document.activeElement !== el) el.value = val ?? '';
+    };
+    setVal('custom-country', cg.countryName);
+    setVal('custom-direction', cg.direction);
+    setVal('custom-min', cg.min);
+    setVal('custom-max', cg.max);
+    setVal('custom-passing', cg.passing);
+    setVal('custom-credit-label', cg.creditLabel);
+    setVal('custom-midterm-label', cg.midtermLabel);
+    const pctEl = document.getElementById(`${prefix}-custom-percentage`);
+    if (pctEl && document.activeElement !== pctEl) {
+      pctEl.checked = Boolean(cg.isPercentage);
+    }
+  }
+
+  function populateCountrySelectOptions(selectEl, selectedCode) {
+    if (!selectEl) return;
+    const desired = selectedCode || DEFAULT_COUNTRY_CODE;
+    if (selectEl.options.length !== COUNTRY_PRESETS.length) {
+      selectEl.innerHTML = COUNTRY_PRESETS.map(
+        (preset) =>
+          `<option value="${escapeHtml(preset.code)}">${escapeHtml(preset.name)}</option>`
+      ).join('');
+    }
+    if (document.activeElement !== selectEl) {
+      selectEl.value = desired;
+    }
+  }
+
+  function applyGradingSystemToSharedModals(system = getActiveGradingSystem()) {
+    const courseCfuLabel = document.getElementById('course-cfu-label');
+    if (courseCfuLabel) courseCfuLabel.textContent = system.creditLabel;
+
+    const courseTitleInput = document.getElementById('course-title');
+    if (courseTitleInput && system.placeholders?.courseTitle) {
+      courseTitleInput.placeholder = system.placeholders.courseTitle;
+    }
+
+    const filterMidtermOpt = document.querySelector('#filter-assignment-type option[value="Midterm"]');
+    if (filterMidtermOpt) filterMidtermOpt.textContent = system.midtermLabel;
+
+    const modalMidtermOpt = document.querySelector('#assignment-type option[value="Midterm"]');
+    if (modalMidtermOpt) modalMidtermOpt.textContent = system.midtermOptionLabel;
+
+    const assignCourseInput = document.getElementById('assignment-course');
+    if (assignCourseInput && system.placeholders?.courseTitle) {
+      assignCourseInput.placeholder = system.placeholders.courseTitle;
+    }
+
+    const isLetterScale = system.archetype === 'letter-gpa';
+    const rangeLabel = isLetterScale
+      ? 'A+ to F / 0.0–4.0'
+      : `${system.min}${system.isPercentage ? '%' : ''}–${system.max}${system.isPercentage ? '%' : ''}`;
+
+    const gradeLabel = document.getElementById('assignment-grade-label');
+    if (gradeLabel) gradeLabel.textContent = `Grade (${rangeLabel})`;
+
+    const es1Label = document.getElementById('assignment-esonero1-label');
+    if (es1Label) es1Label.textContent = `${system.midtermPartLabels[0]} (${rangeLabel})`;
+
+    const es2Label = document.getElementById('assignment-esonero2-label');
+    if (es2Label) es2Label.textContent = `${system.midtermPartLabels[1]} (${rangeLabel})`;
+
+    const datalist = document.getElementById('grade-suggestions');
+    if (datalist) {
+      datalist.innerHTML = isLetterScale
+        ? (system.letterGrades || [])
+            .map((g) => `<option value="${escapeHtml(g.letter)}">${escapeHtml(g.letter)} (${escapeHtml(g.gpa)})</option>`)
+            .join('')
+        : '';
+    }
+
+    const gradeInput = document.getElementById('assignment-grade');
+    const es1Input = document.getElementById('assignment-esonero1');
+    const es2Input = document.getElementById('assignment-esonero2');
+
+    if (gradeInput) {
+      gradeInput.placeholder = system.placeholders?.gradeSingle || 'Optional';
+      gradeInput.setAttribute('inputmode', isLetterScale ? 'text' : 'decimal');
+      if (isLetterScale) gradeInput.setAttribute('list', 'grade-suggestions');
+      else gradeInput.removeAttribute('list');
+    }
+
+    for (const partEl of [es1Input, es2Input]) {
+      if (!partEl) continue;
+      partEl.placeholder = system.placeholders?.gradePart || '-';
+      partEl.setAttribute('inputmode', isLetterScale ? 'text' : 'decimal');
+      if (isLetterScale) partEl.setAttribute('list', 'grade-suggestions');
+      else partEl.removeAttribute('list');
+    }
+  }
+
+  let lastRegisterCountry = DEFAULT_COUNTRY_CODE;
+  function syncRegisterCountryFields({ updateTargetDefault = false } = {}) {
+    const countrySelect = document.getElementById('auth-reg-country');
+    if (!countrySelect) return;
+    const code = countrySelect.value || DEFAULT_COUNTRY_CODE;
+    const customPanel = document.getElementById('auth-reg-custom-grading');
+    if (customPanel) customPanel.hidden = code !== 'CUSTOM';
+
+    const customRaw = code === 'CUSTOM' ? readCustomGradingFromPrefix('auth-reg') : null;
+    const sys = resolveGradingSystem(code, customRaw);
+
+    const cfuLabel = document.getElementById('auth-reg-cfu-label');
+    if (cfuLabel) cfuLabel.textContent = `Target ${sys.creditLabel} *`;
+
+    const cfuInput = document.getElementById('auth-reg-cfu');
+    if (cfuInput && updateTargetDefault) {
+      const prevDefault = resolveGradingSystem(lastRegisterCountry).defaultTargetCredits;
+      if (!cfuInput.value || Number(cfuInput.value) === prevDefault) {
+        cfuInput.value = String(sys.defaultTargetCredits);
+      }
+    }
+    lastRegisterCountry = code;
+
+    const nameEl = document.getElementById('auth-reg-name');
+    if (nameEl && sys.placeholders?.studentName) nameEl.placeholder = sys.placeholders.studentName;
+    const degEl = document.getElementById('auth-reg-degree');
+    if (degEl && sys.placeholders?.degreeName) degEl.placeholder = sys.placeholders.degreeName;
+    const instEl = document.getElementById('auth-reg-institution');
+    if (instEl && sys.placeholders?.institution) instEl.placeholder = sys.placeholders.institution;
+  }
+
+  let lastSettingsCountry = profile.country || DEFAULT_COUNTRY_CODE;
+  function syncSettingsCountryUI({ updateTargetDefault = false } = {}) {
+    const countrySelect = document.getElementById('set-country');
+    const code = countrySelect?.value || profile.country || DEFAULT_COUNTRY_CODE;
+    const customPanel = document.getElementById('set-custom-grading');
+    if (customPanel) customPanel.hidden = code !== 'CUSTOM';
+
+    const customRaw = code === 'CUSTOM' ? readCustomGradingFromPrefix('set') : null;
+    const sys = resolveGradingSystem(code, customRaw);
+
+    const summaryEl = document.getElementById('set-grading-summary');
+    if (summaryEl) summaryEl.textContent = formatScaleSummary(sys);
+
+    const studentIdLabel = document.getElementById('set-student-id-label');
+    if (studentIdLabel) studentIdLabel.textContent = sys.studentIdLabel;
+    const targetCfuLabel = document.getElementById('set-target-cfu-label');
+    if (targetCfuLabel) targetCfuLabel.textContent = `Total Target ${sys.creditLabel}`;
+
+    const studentIdInput = document.getElementById('set-student-id');
+    if (studentIdInput && sys.placeholders?.studentId) {
+      studentIdInput.placeholder = sys.placeholders.studentId;
+    }
+    const instInput = document.getElementById('set-institution');
+    if (instInput && sys.placeholders?.institution) {
+      instInput.placeholder = sys.placeholders.institution;
+    }
+    const degNameInput = document.getElementById('set-degree-name');
+    if (degNameInput && sys.placeholders?.degreeName) {
+      degNameInput.placeholder = sys.placeholders.degreeName;
+    }
+
+    const degTypeSelect = document.getElementById('set-degree-type');
+    if (degTypeSelect) {
+      const currentVal = degTypeSelect.value || profile.degreeType || '';
+      degTypeSelect.innerHTML = sys.degreeTypes
+        .map((dt) => `<option value="${escapeHtml(dt.value)}">${escapeHtml(dt.label)}</option>`)
+        .join('');
+      const hasCurrent = sys.degreeTypes.some((dt) => dt.value === currentVal);
+      degTypeSelect.value = hasCurrent ? currentVal : sys.degreeTypes[0]?.value || '';
+    }
+
+    const cfuInput = document.getElementById('set-target-cfu');
+    if (cfuInput && updateTargetDefault) {
+      const prevDefault = resolveGradingSystem(lastSettingsCountry).defaultTargetCredits;
+      if (!cfuInput.value || Number(cfuInput.value) === prevDefault) {
+        cfuInput.value = String(sys.defaultTargetCredits);
+      }
+    }
+    lastSettingsCountry = code;
+  }
+
   // --- Populate HTML Elements in Current Page ---
   function populateCurrentPageData() {
     const mainEl = document.getElementById('app-main');
@@ -1411,6 +1632,7 @@ export function initApp() {
 
     updateNavHighlight(page);
     updateCourseSuggestionsDatalist();
+    applyGradingSystemToSharedModals(getActiveGradingSystem());
 
     if (page === 'login') {
       populateLoginPage();
@@ -1464,6 +1686,12 @@ export function initApp() {
     const regEmail = document.getElementById('auth-reg-email');
     if (regEmail && !regEmail.value && (verificationSentTo || profile.email)) {
       regEmail.value = verificationSentTo || profile.email || '';
+    }
+
+    const regCountrySelect = document.getElementById('auth-reg-country');
+    if (regCountrySelect) {
+      populateCountrySelectOptions(regCountrySelect, regCountrySelect.value || DEFAULT_COUNTRY_CODE);
+      syncRegisterCountryFields();
     }
 
     const focusTarget = resolveLoginFocusTarget(window.location.hash);
@@ -1574,11 +1802,12 @@ export function initApp() {
 
   function populateDashboardPage() {
     renderUndoBanner();
+    const system = getActiveGradingSystem();
     const completedCFU = courses
       .filter((c) => c.status === 'completed')
       .reduce((sum, c) => sum + c.cfu, 0);
-    const targetCFU = profile.totalTargetCFU || 180;
-    const media = calculateMediaGrades(assignments, courses);
+    const targetCFU = profile.totalTargetCFU || system.defaultTargetCredits;
+    const media = calculateMediaGrades(assignments, courses, system);
     const { weekTotalMinutes } = getWeekDaysSummary(studyLogs);
     const dashWeekView = getDashboardWeekView(studyLogs, dashSelectedWeekKey);
     if (dashSelectedWeekKey && dashSelectedWeekKey !== dashWeekView.selectedWeekKey) {
@@ -1597,16 +1826,22 @@ export function initApp() {
         profile.institution || (isInitialCloudLoading ? 'Loading…' : 'Not set');
     }
 
+    const elCfuLabel = document.getElementById('summary-cfu-label');
+    if (elCfuLabel) elCfuLabel.textContent = `My Total ${system.creditLabel}`;
+
     const elCfu = document.getElementById('summary-cfu');
-    if (elCfu) elCfu.textContent = `${completedCFU} / ${targetCFU} CFU`;
+    if (elCfu) elCfu.textContent = `${completedCFU} / ${targetCFU} ${system.creditLabel}`;
+
+    const elGradeLabel = document.getElementById('summary-grade-label');
+    if (elGradeLabel) elGradeLabel.textContent = system.primaryAverageLabel;
 
     const elGrade = document.getElementById('summary-grade');
     if (elGrade) {
-      elGrade.textContent =
-        media.weightedAverage !== null
-          ? `${media.weightedAverage} / 30 (${media.laureaBase} / 110)`
-          : '- / 30';
+      elGrade.textContent = formatDashboardGradeSummary(media, system);
     }
+
+    const elDashCfuTh = document.getElementById('dash-courses-th-cfu');
+    if (elDashCfuTh) elDashCfuTh.textContent = system.creditLabel;
 
     const elWeekly = document.getElementById('summary-weekly-study');
     if (elWeekly) elWeekly.textContent = formatStudyDuration(weekTotalMinutes);
@@ -1788,6 +2023,7 @@ export function initApp() {
   }
 
   function populateCoursesPage() {
+    const system = getActiveGradingSystem();
     const completedCFU = courses
       .filter((c) => c.status === 'completed')
       .reduce((sum, c) => sum + c.cfu, 0);
@@ -1797,18 +2033,31 @@ export function initApp() {
     const plannedCFU = courses
       .filter((c) => c.status === 'planned')
       .reduce((sum, c) => sum + c.cfu, 0);
-    const targetCFU = profile.totalTargetCFU || 180;
-    const media = calculateMediaGrades(assignments, courses);
+    const targetCFU = profile.totalTargetCFU || system.defaultTargetCredits;
+    const media = calculateMediaGrades(assignments, courses, system);
+
+    const thComp = document.getElementById('courses-th-completed-cfu');
+    if (thComp) thComp.textContent = `Completed ${system.creditLabel}`;
+    const thActive = document.getElementById('courses-th-active-cfu');
+    if (thActive) thActive.textContent = `Active ${system.creditLabel}`;
+    const thPlanned = document.getElementById('courses-th-planned-cfu');
+    if (thPlanned) thPlanned.textContent = `Planned ${system.creditLabel}`;
+    const thAvg = document.getElementById('courses-th-weighted-avg');
+    if (thAvg) thAvg.textContent = system.primaryAverageLabel;
+    const thSec = document.getElementById('courses-th-secondary-metric');
+    if (thSec) thSec.textContent = system.secondarySummaryLabel;
+    const thRegCfu = document.getElementById('courses-registry-th-cfu');
+    if (thRegCfu) thRegCfu.textContent = system.creditLabel;
 
     const summaryTbody = document.getElementById('courses-summary-tbody');
     if (summaryTbody) {
       summaryTbody.innerHTML = `
         <tr>
-          <td>${completedCFU} / ${targetCFU} CFU (${Math.round((completedCFU / targetCFU) * 100)}%)</td>
-          <td>${activeCFU} CFU</td>
-          <td>${plannedCFU} CFU</td>
-          <td>${media.weightedAverage !== null ? `${media.weightedAverage} / 30` : '-'}</td>
-          <td>${media.laureaBase !== null ? `${media.laureaBase} / 110` : '-'}</td>
+          <td>${completedCFU} / ${targetCFU} ${escapeHtml(system.creditLabel)} (${Math.round((completedCFU / targetCFU) * 100)}%)</td>
+          <td>${activeCFU} ${escapeHtml(system.creditLabel)}</td>
+          <td>${plannedCFU} ${escapeHtml(system.creditLabel)}</td>
+          <td>${escapeHtml(media.weightedAverage !== null ? media.primaryAverageText : '-')}</td>
+          <td>${escapeHtml(media.weightedAverage !== null ? media.secondarySummaryText : '-')}</td>
         </tr>
       `;
     }
@@ -1943,30 +2192,37 @@ export function initApp() {
     }
   }
 
-  function renderAssignmentGradePartsHtml(gradeInfo) {
+  function renderAssignmentGradePartsHtml(gradeInfo, system = getActiveGradingSystem()) {
     const parts = Array.isArray(gradeInfo?.parts) ? gradeInfo.parts : [];
     if (parts.length === 0) {
-      return '<span class="exam-grade-part exam-grade-ungraded">0/30</span>';
+      return `<span class="exam-grade-part exam-grade-ungraded">${escapeHtml(system.ungradedText)}</span>`;
     }
     return parts
       .map(
         (part) =>
-          `<span class="exam-grade-part exam-grade-${escapeHtml(part.status)}">${escapeHtml(part.displayText)}</span>`
+          `<span class="exam-grade-part exam-grade-${escapeHtml(part.status)}${part.isOutOfScale ? ' exam-grade-out-of-scale' : ''}">${escapeHtml(part.displayText)}</span>`
       )
       .join('<span class="exam-grade-sep"> - </span>');
   }
 
-  function renderAssignmentDetailInfoHtml(item, displayType, gradeInfo, urgency) {
+  function renderAssignmentDetailInfoHtml(
+    item,
+    displayType,
+    gradeInfo,
+    urgency,
+    system = getActiveGradingSystem()
+  ) {
     const isCompleted = item.status === 'completed';
     const statusLabel = urgency?.hint ? urgency.hint : isCompleted ? 'Completed' : 'Scheduled';
+    const pendingLabel = system.code === 'IT' ? 'Pending (0/30)' : 'Pending';
     const gradeSummaryHtml = gradeInfo.isSplit
       ? `${gradeInfo.parts
           .map(
             (part) =>
-              `${escapeHtml(part.label)}: <span class="exam-grade-part exam-grade-${escapeHtml(part.status)}">${escapeHtml(part.displayText)}</span>`
+              `${escapeHtml(part.label)}: <span class="exam-grade-part exam-grade-${escapeHtml(part.status)}${part.isOutOfScale ? ' exam-grade-out-of-scale' : ''}">${escapeHtml(part.displayText)}</span>`
           )
           .join(' · ')} · Average: <span class="exam-grade-part exam-grade-${escapeHtml(gradeInfo.averageStatus)}">${escapeHtml(gradeInfo.averageText)}</span>`
-      : `Grade: <span class="exam-grade-part exam-grade-${escapeHtml(gradeInfo.averageStatus)}">${escapeHtml(gradeInfo.averageText === '-' ? 'Pending (0/30)' : gradeInfo.averageText)}</span>`;
+      : `Grade: <span class="exam-grade-part exam-grade-${escapeHtml(gradeInfo.averageStatus)}${gradeInfo.isOutOfScale ? ' exam-grade-out-of-scale' : ''}">${escapeHtml(gradeInfo.isOutOfScale ? gradeInfo.text : gradeInfo.averageText === '-' ? pendingLabel : gradeInfo.averageText)}</span>`;
 
     return `
       <div class="assignment-detail-card">
@@ -2029,6 +2285,7 @@ export function initApp() {
       if (!visibleIds.has(id)) expandedAssignmentIds.delete(id);
     }
 
+    const system = getActiveGradingSystem();
     const registryTbody = document.getElementById('assignments-registry-tbody');
     if (registryTbody) {
       registryTbody.innerHTML =
@@ -2037,8 +2294,10 @@ export function initApp() {
           : sorted
               .map((a, idx) => {
                 const displayType = normalizeAssignmentType(a.type);
+                const typeDisplayLabel =
+                  displayType === 'Midterm' ? system.midtermLabel : displayType;
                 const urgency = getExamUrgencyState(a, todayRef);
-                const gradeInfo = getAssignmentDisplayGrade(a);
+                const gradeInfo = getAssignmentDisplayGrade(a, system);
                 const isCompleted = a.status === 'completed';
                 const hasCompletedDivider = shouldRenderCompletedDivider(sorted, idx);
                 const isExpanded = expandedAssignmentIds.has(a.id);
@@ -2058,12 +2317,12 @@ export function initApp() {
                   <td>
                     <a href="#" data-open-course-info="${escapeHtml(a.courseName)}">${escapeHtml(a.courseName)}</a><span class="mobile-expand-indicator" aria-hidden="true">${isExpanded ? '▾' : '▸'}</span>
                   </td>
-                  <td>${escapeHtml(displayType)}</td>
+                  <td>${escapeHtml(typeDisplayLabel)}</td>
                   <td>
                     <span class="exam-date-full">${escapeHtml(formatExamDate(a.dueDate))}${hintHtml}</span>
                     <span class="exam-date-short">${escapeHtml(formatExamDateShort(a.dueDate))}</span>
                   </td>
-                  <td>${renderAssignmentGradePartsHtml(gradeInfo)}</td>
+                  <td>${renderAssignmentGradePartsHtml(gradeInfo, system)}</td>
                   <td>
                     <a href="#" data-toggle-assignment="${escapeHtml(a.id)}">${isCompleted ? 'Reopen' : 'Mark as complete'}</a> |
                     <a href="#" data-open-assignment="${escapeHtml(a.id)}">Edit</a> |
@@ -2075,7 +2334,7 @@ export function initApp() {
                   data-assignment-detail="${escapeHtml(a.id)}"
                   ${isExpanded ? '' : 'hidden'}
                 >
-                  <td colspan="5">${renderAssignmentDetailInfoHtml(a, displayType, gradeInfo, urgency)}</td>
+                  <td colspan="5">${renderAssignmentDetailInfoHtml(a, typeDisplayLabel, gradeInfo, urgency, system)}</td>
                 </tr>`;
               })
               .join('');
@@ -2958,6 +3217,14 @@ export function initApp() {
       if (el && document.activeElement !== el) el.value = val ?? '';
     };
 
+    const countrySelect = document.getElementById('set-country');
+    const activeCountry = profile.country || DEFAULT_COUNTRY_CODE;
+    populateCountrySelectOptions(countrySelect, activeCountry);
+    writeCustomGradingToPrefix('set', profile.customGrading || DEFAULT_CUSTOM_GRADING);
+    lastSettingsCountry = countrySelect?.value || activeCountry;
+    syncSettingsCountryUI();
+
+    const activeSystem = getActiveGradingSystem();
     setField('set-name', profile.name || '');
     setField('set-email', sessionEmail || profile.email || '');
     const emailEl = document.getElementById('set-email');
@@ -2967,9 +3234,12 @@ export function initApp() {
     setField('set-student-id', profile.studentId || '');
     setField('set-institution', profile.institution || '');
     setField('set-degree-name', profile.degreeName || '');
-    setField('set-degree-type', profile.degreeType || 'Laurea Triennale');
+    setField(
+      'set-degree-type',
+      profile.degreeType || activeSystem.degreeTypes[0]?.value || 'Laurea Triennale'
+    );
     setField('set-academic-year', profile.academicYear || 'Year 1');
-    setField('set-target-cfu', profile.totalTargetCFU || 180);
+    setField('set-target-cfu', profile.totalTargetCFU || activeSystem.defaultTargetCredits);
     setField('set-weekly-goal', profile.weeklyGoalHours || 20);
 
     const accountTbody = document.getElementById('settings-account-tbody');
@@ -3630,6 +3900,9 @@ export function initApp() {
     const dialog = document.getElementById('modal-course');
     if (!dialog) return;
 
+    const system = getActiveGradingSystem();
+    applyGradingSystemToSharedModals(system);
+
     const titleHeading = document.getElementById('modal-course-title');
     const deleteBtn = document.getElementById('btn-delete-course');
 
@@ -3638,7 +3911,9 @@ export function initApp() {
       ? courseToEdit.title
       : prefillTitle || '';
     document.getElementById('course-status').value = courseToEdit ? courseToEdit.status : 'active';
-    document.getElementById('course-cfu').value = courseToEdit ? courseToEdit.cfu : 6;
+    document.getElementById('course-cfu').value = courseToEdit
+      ? courseToEdit.cfu
+      : system.defaultCourseCredits;
     document.getElementById('course-year').value = courseToEdit ? courseToEdit.year : 1;
     document.getElementById('course-semester').value = courseToEdit ? courseToEdit.semester : 1;
     document.getElementById('course-email').value = courseToEdit ? courseToEdit.email || '' : '';
@@ -3688,8 +3963,8 @@ export function initApp() {
             <span class="course-info-value">${renderCourseStatusHtml(course.status)}</span>
           </div>
           <div class="course-info-item">
-            <span class="course-info-label">CFU</span>
-            <span class="course-info-value">${escapeHtml(course.cfu)} CFU</span>
+            <span class="course-info-label">${escapeHtml(getActiveGradingSystem().creditLabel)}</span>
+            <span class="course-info-value">${escapeHtml(course.cfu)} ${escapeHtml(getActiveGradingSystem().creditLabel)}</span>
           </div>
           <div class="course-info-item">
             <span class="course-info-label">Year / Semester</span>
@@ -3872,20 +4147,19 @@ export function initApp() {
     }
   }
 
-  function validateAssignmentGradeField(inputEl, shouldValidate = true) {
+  function validateAssignmentGradeField(inputEl, shouldValidate = true, system = getActiveGradingSystem()) {
     if (!inputEl) return true;
     if (!shouldValidate) {
       inputEl.setCustomValidity('');
       return true;
     }
-    const valid = isValidGradeInput(inputEl.value);
-    inputEl.setCustomValidity(
-      valid ? '' : 'Enter a valid grade between 0 and 30 (e.g. 29,60 or 29.60).'
-    );
+    const valid = isValidGradeInput(inputEl.value, system);
+    inputEl.setCustomValidity(valid ? '' : getGradeValidationError(system));
     return valid;
   }
 
   function syncAssignmentModalFields() {
+    const system = getActiveGradingSystem();
     const typeEl = document.getElementById('assignment-type');
     const singlePanel = document.getElementById('assignment-single-grade-panel');
     const midtermPanel = document.getElementById('assignment-midterm-grades-panel');
@@ -3899,19 +4173,21 @@ export function initApp() {
     singlePanel.hidden = isMidterm;
     midtermPanel.hidden = !isMidterm;
 
-    validateAssignmentGradeField(gradeEl, !isMidterm);
-    validateAssignmentGradeField(es1El, isMidterm);
-    validateAssignmentGradeField(es2El, isMidterm);
+    validateAssignmentGradeField(gradeEl, !isMidterm, system);
+    validateAssignmentGradeField(es1El, isMidterm, system);
+    validateAssignmentGradeField(es2El, isMidterm, system);
 
     if (isMidterm && previewEl && es1El && es2El) {
-      const g1 = isValidGradeInput(es1El.value) ? clampExamGradeValue(es1El.value) : null;
-      const g2 = isValidGradeInput(es2El.value) ? clampExamGradeValue(es2El.value) : null;
+      const p1 = parseGradeInput(es1El.value, system);
+      const p2 = parseGradeInput(es2El.value, system);
+      const g1 = p1.valid && !p1.isEmpty ? p1.value : null;
+      const g2 = p2.valid && !p2.isEmpty ? p2.value : null;
 
       previewEl.classList.remove('exam-grade-pass', 'exam-grade-fail');
       if (g1 !== null && g2 !== null) {
         const avg = Math.round(((g1 + g2) / 2) * 100) / 100;
-        previewEl.textContent = `Average Grade: ${avg} / 30`;
-        previewEl.classList.add(avg >= 18 ? 'exam-grade-pass' : 'exam-grade-fail');
+        previewEl.textContent = `Average Grade: ${formatGradeValue(avg, system)}`;
+        previewEl.classList.add(isGradePassing(avg, system) ? 'exam-grade-pass' : 'exam-grade-fail');
       } else {
         previewEl.textContent = 'Average Grade: -';
       }
@@ -3921,6 +4197,9 @@ export function initApp() {
   function openAssignmentModal(itemToEdit = null) {
     const dialog = document.getElementById('modal-assignment');
     if (!dialog) return;
+
+    const system = getActiveGradingSystem();
+    applyGradingSystemToSharedModals(system);
 
     const heading = document.getElementById('modal-assignment-title');
     const deleteBtn = document.getElementById('btn-delete-assignment');
@@ -3942,12 +4221,16 @@ export function initApp() {
     }
 
     document.getElementById('assignment-grade').value =
-      itemToEdit && typeof itemToEdit.grade === 'number' ? itemToEdit.grade : '';
+      itemToEdit && typeof itemToEdit.grade === 'number'
+        ? formatGradeValue(itemToEdit.grade, system, { forInput: true })
+        : '';
 
     const es1 = itemToEdit?.examParts?.[0]?.grade;
     const es2 = itemToEdit?.examParts?.[1]?.grade;
-    document.getElementById('assignment-esonero1').value = typeof es1 === 'number' ? es1 : '';
-    document.getElementById('assignment-esonero2').value = typeof es2 === 'number' ? es2 : '';
+    document.getElementById('assignment-esonero1').value =
+      typeof es1 === 'number' ? formatGradeValue(es1, system, { forInput: true }) : '';
+    document.getElementById('assignment-esonero2').value =
+      typeof es2 === 'number' ? formatGradeValue(es2, system, { forInput: true }) : '';
 
     syncAssignmentModalFields();
 
@@ -4426,6 +4709,14 @@ export function initApp() {
       }
     });
 
+    const regCountrySelect = document.getElementById('auth-reg-country');
+    if (regCountrySelect && !boundElements.has(regCountrySelect)) {
+      boundElements.add(regCountrySelect);
+      regCountrySelect.addEventListener('change', () => {
+        syncRegisterCountryFields({ updateTargetDefault: true });
+      });
+    }
+
     const regForm = document.getElementById('form-auth-register');
     if (regForm && !boundElements.has(regForm)) {
       boundElements.add(regForm);
@@ -4433,14 +4724,33 @@ export function initApp() {
         e.preventDefault();
         const regName = sanitizeTextInput(document.getElementById('auth-reg-name').value, 100);
         const regEmail = sanitizeEmailInput(document.getElementById('auth-reg-email').value);
+        const regCountry = document.getElementById('auth-reg-country')?.value || DEFAULT_COUNTRY_CODE;
+        let regCustomGrading = null;
+        if (regCountry === 'CUSTOM') {
+          const customRes = validateCustomGradingInput(readCustomGradingFromPrefix('auth-reg'));
+          if (!customRes.valid) {
+            authNotice = {
+              type: 'error',
+              scope: 'register',
+              text: customRes.error,
+            };
+            populateLoginPage();
+            return;
+          }
+          regCustomGrading = customRes.value;
+        }
+        const regSystem = resolveGradingSystem(regCountry, regCustomGrading);
         const regDegree = sanitizeTextInput(document.getElementById('auth-reg-degree').value, 120);
         const regInstitution = sanitizeTextInput(
           document.getElementById('auth-reg-institution').value,
           120
         );
         const regCFU = Math.min(
-          360,
-          Math.max(30, Number(document.getElementById('auth-reg-cfu').value) || 180)
+          600,
+          Math.max(
+            30,
+            Number(document.getElementById('auth-reg-cfu').value) || regSystem.defaultTargetCredits
+          )
         );
         const regPass = String(document.getElementById('auth-reg-password').value || '');
         const termsCheck = validateRegistrationTermsAccepted(
@@ -4523,9 +4833,11 @@ export function initApp() {
             studentId: '',
             authProvider: 'email',
             emailVerified: false,
+            country: regCountry,
+            customGrading: regCustomGrading,
             degreeName: regDegree,
             institution: regInstitution,
-            degreeType: INITIAL_PROFILE.degreeType,
+            degreeType: regSystem.degreeTypes[0]?.value || INITIAL_PROFILE.degreeType,
             totalTargetCFU: regCFU,
             academicYear: INITIAL_PROFILE.academicYear,
             courses: [],
@@ -4586,8 +4898,12 @@ export function initApp() {
           pendingVerificationCreds = { email: regEmail, password: regPass };
 
           regForm.reset();
+          lastRegisterCountry = DEFAULT_COUNTRY_CODE;
+          const regCountryEl = document.getElementById('auth-reg-country');
+          if (regCountryEl) regCountryEl.value = DEFAULT_COUNTRY_CODE;
           const cfuInput = document.getElementById('auth-reg-cfu');
           if (cfuInput) cfuInput.value = '180';
+          syncRegisterCountryFields();
 
           switchAuthMode('login');
           const loginEmailInput = document.getElementById('auth-login-email');
@@ -4838,8 +5154,65 @@ export function initApp() {
     }
 
     if (route === 'settings') {
+      const settingsCountryEl = document.getElementById('set-country');
+      if (settingsCountryEl && !boundElements.has(settingsCountryEl)) {
+        boundElements.add(settingsCountryEl);
+        settingsCountryEl.addEventListener('change', () => {
+          syncSettingsCountryUI({ updateTargetDefault: true });
+        });
+      }
+
+      for (const customId of [
+        'set-custom-country',
+        'set-custom-direction',
+        'set-custom-min',
+        'set-custom-max',
+        'set-custom-passing',
+        'set-custom-percentage',
+        'set-custom-credit-label',
+        'set-custom-midterm-label',
+      ]) {
+        const customEl = document.getElementById(customId);
+        if (customEl && !boundElements.has(customEl)) {
+          boundElements.add(customEl);
+          customEl.addEventListener('input', () => {
+            document.getElementById('set-custom-max')?.setCustomValidity('');
+            document.getElementById('set-custom-passing')?.setCustomValidity('');
+            syncSettingsCountryUI();
+          });
+          customEl.addEventListener('change', () => {
+            document.getElementById('set-custom-max')?.setCustomValidity('');
+            document.getElementById('set-custom-passing')?.setCustomValidity('');
+            syncSettingsCountryUI();
+          });
+        }
+      }
+
       bindOnce(document.getElementById('form-settings-profile'), 'submit', (e) => {
         e.preventDefault();
+        const country = document.getElementById('set-country')?.value || DEFAULT_COUNTRY_CODE;
+        const maxCustomEl = document.getElementById('set-custom-max');
+        const passCustomEl = document.getElementById('set-custom-passing');
+        maxCustomEl?.setCustomValidity('');
+        passCustomEl?.setCustomValidity('');
+
+        let customGrading = null;
+        if (country === 'CUSTOM') {
+          const customRes = validateCustomGradingInput(readCustomGradingFromPrefix('set'));
+          if (!customRes.valid) {
+            const targetErrEl = customRes.error.includes('Passing') ? passCustomEl : maxCustomEl;
+            if (targetErrEl) {
+              targetErrEl.setCustomValidity(customRes.error);
+              targetErrEl.reportValidity();
+            } else {
+              alert(customRes.error);
+            }
+            return;
+          }
+          customGrading = customRes.value;
+        }
+
+        const resolvedSys = resolveGradingSystem(country, customGrading);
         const name = sanitizeTextInput(document.getElementById('set-name').value, 100);
         const inputEmail = sanitizeEmailInput(document.getElementById('set-email').value);
         const email = sessionEmail || inputEmail;
@@ -4858,8 +5231,12 @@ export function initApp() {
           40
         );
         const totalTargetCFU = Math.min(
-          360,
-          Math.max(30, Number(document.getElementById('set-target-cfu').value) || 180)
+          600,
+          Math.max(
+            30,
+            Number(document.getElementById('set-target-cfu').value) ||
+              resolvedSys.defaultTargetCredits
+          )
         );
         const weeklyGoalHours = Math.min(
           100,
@@ -4869,6 +5246,8 @@ export function initApp() {
         profile = sanitizeUserProfile(
           {
             ...profile,
+            country,
+            customGrading,
             name,
             email,
             studentId,
@@ -4884,6 +5263,7 @@ export function initApp() {
         );
         void pushWorkstationToCloud();
         populateSettingsPage();
+        applyGradingSystemToSharedModals(getActiveGradingSystem());
         setStatus('Settings saved');
       });
 
@@ -4923,7 +5303,7 @@ export function initApp() {
               };
             }
             if (Array.isArray(parsed.assignments)) {
-              assignments = sanitizeAssignmentList(parsed.assignments);
+              assignments = sanitizeAssignmentList(parsed.assignments, getActiveGradingSystem());
             }
             if (typeof parsed.quickNotes === 'string') {
               quickNotes = sanitizeTextInput(parsed.quickNotes, 5000, true);
@@ -6223,39 +6603,46 @@ export function initApp() {
 
         if (!courseName || !dueDate) return;
 
+        const system = getActiveGradingSystem();
         let grade = undefined;
         let examParts = undefined;
 
         if (type === 'Midterm') {
           if (es1Raw !== '' || es2Raw !== '') {
-            const g1 = clampExamGradeValue(es1Raw) ?? undefined;
-            const g2 = clampExamGradeValue(es2Raw) ?? undefined;
+            const p1 = parseGradeInput(es1Raw, system);
+            const p2 = parseGradeInput(es2Raw, system);
+            const g1 = p1.valid && !p1.isEmpty ? p1.value : undefined;
+            const g2 = p2.valid && !p2.isEmpty ? p2.value : undefined;
             examParts = [
-              { label: 'Esonero 1', grade: g1 },
-              { label: 'Esonero 2', grade: g2 },
+              { label: system.midtermPartLabels[0], grade: g1 },
+              { label: system.midtermPartLabels[1], grade: g2 },
             ];
           }
         } else if (gradeRaw !== '') {
-          grade = clampExamGradeValue(gradeRaw) ?? undefined;
+          const parsedGrade = parseGradeInput(gradeRaw, system);
+          grade = parsedGrade.valid && !parsedGrade.isEmpty ? parsedGrade.value : undefined;
         }
 
         const derivedTitle =
           sanitizeTextInput(existingItem?.title, 150) ||
           sanitizeTextInput(`${courseName} ${type}`, 150);
 
-        const sanitizedAsg = sanitizeAssignmentItem({
-          id: id || `asg-${Date.now()}`,
-          title: derivedTitle,
-          courseName,
-          type,
-          dueDate,
-          status,
-          grade,
-          examParts,
-          notes: existingItem?.notes || '',
-          completedAt:
-            status === 'completed' ? existingItem?.completedAt || Date.now() : undefined,
-        });
+        const sanitizedAsg = sanitizeAssignmentItem(
+          {
+            id: id || `asg-${Date.now()}`,
+            title: derivedTitle,
+            courseName,
+            type,
+            dueDate,
+            status,
+            grade,
+            examParts,
+            notes: existingItem?.notes || '',
+            completedAt:
+              status === 'completed' ? existingItem?.completedAt || Date.now() : undefined,
+          },
+          { gradingSystem: system, clampOutOfRange: false }
+        );
 
         if (!sanitizedAsg) return;
 
@@ -6491,7 +6878,7 @@ export function initApp() {
       } else if (e.key === `${STORAGE_KEY}_courses` && e.newValue) {
         courses = sanitizeCourseList(JSON.parse(e.newValue));
       } else if (e.key === `${STORAGE_KEY}_assignments` && e.newValue) {
-        assignments = sanitizeAssignmentList(JSON.parse(e.newValue));
+        assignments = sanitizeAssignmentList(JSON.parse(e.newValue), getActiveGradingSystem());
       } else if (e.key === `${STORAGE_KEY}_profile` && e.newValue) {
         profile = sanitizeUserProfile(JSON.parse(e.newValue), profile, sessionEmail);
       } else if (e.key === `${STORAGE_KEY}_quick_notes` && e.newValue !== null) {

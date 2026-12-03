@@ -45,11 +45,11 @@
               <table>
                 <thead>
                   <tr>
-                    <th>Completed CFU</th>
-                    <th>Active CFU</th>
-                    <th>Planned CFU</th>
-                    <th>Weighted Average</th>
-                    <th>Graduation Base (/110)</th>
+                    <th id="courses-th-completed-cfu">Completed CFU</th>
+                    <th id="courses-th-active-cfu">Active CFU</th>
+                    <th id="courses-th-planned-cfu">Planned CFU</th>
+                    <th id="courses-th-weighted-avg">Weighted Average</th>
+                    <th id="courses-th-secondary-metric">Graduation Base (/110)</th>
                   </tr>
                 </thead>
                 <tbody id="courses-summary-tbody"></tbody>
@@ -66,6 +66,9 @@
                   <option value="1">Year 1</option>
                   <option value="2">Year 2</option>
                   <option value="3">Year 3</option>
+                  <option value="4">Year 4</option>
+                  <option value="5">Year 5</option>
+                  <option value="6">Year 6</option>
                 </select>
                 <select id="filter-course-status" class="inline-input" aria-label="Filter by Status">
                   <option value="active" selected>Active</option>
@@ -90,7 +93,7 @@
                     <th>Title</th>
                     <th>Year / Semester</th>
                     <th>Status</th>
-                    <th>CFU</th>
+                    <th id="courses-registry-th-cfu">CFU</th>
                     <th>Professor Email</th>
                     <th>Office Hours</th>
                     <th>Actions</th>
@@ -122,7 +125,7 @@
               </select>
             </div>
             <div class="form-row">
-              <label for="course-cfu">CFU</label>
+              <label for="course-cfu" id="course-cfu-label">CFU</label>
               <input type="number" id="course-cfu" min="1" max="60" value="6" required />
             </div>
           </div>
@@ -133,6 +136,9 @@
                 <option value="1">Year 1</option>
                 <option value="2">Year 2</option>
                 <option value="3">Year 3</option>
+                <option value="4">Year 4</option>
+                <option value="5">Year 5</option>
+                <option value="6">Year 6</option>
               </select>
             </div>
             <div class="form-row">

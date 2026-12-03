@@ -133,6 +133,70 @@
                   </div>
                 </div>
 
+                <div class="form-row">
+                  <label for="auth-reg-country">Country / Grading System *</label>
+                  <select id="auth-reg-country" required>
+                    <option value="IT">Italy (0–30 · /110 · CFU)</option>
+                    <option value="US">United States (A+–F · 4.0 GPA · Credits)</option>
+                    <option value="GB">United Kingdom (0–100% · Honours · Credits)</option>
+                    <option value="DE">Germany (1.0–5.0 · ECTS)</option>
+                    <option value="FR">France (0–20 · Mention · ECTS)</option>
+                    <option value="ES">Spain (0–10 · ECTS)</option>
+                    <option value="NL">Netherlands (1–10 · ECTS)</option>
+                    <option value="CH">Switzerland (1–6 · ECTS)</option>
+                    <option value="CA">Canada (A+–F · 4.0 GPA · Credits)</option>
+                    <option value="AU">Australia (0–100% · WAM / 7-pt GPA · CP)</option>
+                    <option value="CUSTOM">Other / Custom Scale</option>
+                  </select>
+                </div>
+
+                <fieldset id="auth-reg-custom-grading" class="custom-grading-panel" hidden>
+                  <legend>Custom Grading Scale</legend>
+                  <div class="form-grid-2">
+                    <div class="form-row">
+                      <label for="auth-reg-custom-country">Country / Region Name</label>
+                      <input type="text" id="auth-reg-custom-country" maxlength="60" placeholder="e.g. Brazil, Poland, India" />
+                    </div>
+                    <div class="form-row">
+                      <label for="auth-reg-custom-direction">Scale Direction</label>
+                      <select id="auth-reg-custom-direction">
+                        <option value="asc">Higher is better (e.g. 0–100)</option>
+                        <option value="desc">Lower is better (e.g. 1.0–5.0)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="form-grid-3">
+                    <div class="form-row">
+                      <label for="auth-reg-custom-min">Min Grade</label>
+                      <input type="number" id="auth-reg-custom-min" step="0.1" min="0" max="999" value="0" />
+                    </div>
+                    <div class="form-row">
+                      <label for="auth-reg-custom-max">Max Grade</label>
+                      <input type="number" id="auth-reg-custom-max" step="0.1" min="1" max="1000" value="100" />
+                    </div>
+                    <div class="form-row">
+                      <label for="auth-reg-custom-passing">Passing Grade</label>
+                      <input type="number" id="auth-reg-custom-passing" step="0.1" min="0" max="1000" value="50" />
+                    </div>
+                  </div>
+                  <div class="form-grid-2">
+                    <div class="form-row">
+                      <label for="auth-reg-custom-credit-label">Credit Unit Label</label>
+                      <input type="text" id="auth-reg-custom-credit-label" maxlength="24" value="Credits" placeholder="e.g. Credits, ECTS, CP" />
+                    </div>
+                    <div class="form-row">
+                      <label for="auth-reg-custom-midterm-label">Split Exam Name</label>
+                      <input type="text" id="auth-reg-custom-midterm-label" maxlength="32" value="Midterm" placeholder="e.g. Midterm, Parcial" />
+                    </div>
+                  </div>
+                  <div class="form-row">
+                    <label class="checkbox-inline" for="auth-reg-custom-percentage">
+                      <input type="checkbox" id="auth-reg-custom-percentage" checked />
+                      <span>Display grades as percentage (%)</span>
+                    </label>
+                  </div>
+                </fieldset>
+
                 <div class="form-grid-2">
                   <div class="form-row">
                     <label for="auth-reg-degree">Degree Name *</label>
@@ -146,8 +210,8 @@
 
                 <div class="form-grid-2">
                   <div class="form-row">
-                    <label for="auth-reg-cfu">Target CFU *</label>
-                    <input type="number" id="auth-reg-cfu" autocomplete="off" min="30" max="360" required value="180" />
+                    <label for="auth-reg-cfu" id="auth-reg-cfu-label">Target CFU *</label>
+                    <input type="number" id="auth-reg-cfu" autocomplete="off" min="30" max="600" required value="180" />
                   </div>
                   <div class="form-row">
                     <label for="auth-reg-password">Password (min 6 chars) *</label>

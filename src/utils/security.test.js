@@ -586,4 +586,67 @@ describe('Email Verification Code Dispatch & Fallback Resilience', () => {
   });
 });
 
+describe('Global Grading System Sanitization, Migration & Firestore Rules', () => {
+  const repoRoot = path.resolve(import.meta.dirname || '.', '../..');
+
+  it('sanitizes country and customGrading in sanitizeUserProfile and strips unknown/malicious keys', () => {
+    const customProf = sanitizeUserProfile({
+      name: 'Ada',
+      country: 'CUSTOM',
+      customGrading: {
+        countryName: '<b>Poland</b>',
+        direction: 'desc',
+        min: 1,
+        max: 5,
+        passing: 3,
+        isPercentage: false,
+        creditLabel: 'ECTS',
+        midtermLabel: '<script>x()</script>Kolokwium',
+        injected: 'evil',
+      },
+    });
+    assert.equal(customProf.country, 'CUSTOM');
+    assert.equal(customProf.customGrading.countryName, 'Poland');
+    assert.equal(customProf.customGrading.midtermLabel, 'Kolokwium');
+    assert.equal('injected' in customProf.customGrading, false);
+
+    const unknownCountry = sanitizeUserProfile({ country: 'MARS' }, { country: 'IT' });
+    assert.equal(unknownCountry.country, 'IT');
+  });
+
+  it('supports non-clamping sanitization for switching countries while preserving 1-arg IT clamping', () => {
+    const legacyPreserved = sanitizeAssignmentItem(
+      { id: 'a1', courseName: 'Analisi 1', type: 'Exam', dueDate: '2026-06-01', grade: 28 },
+      { gradingSystem: 'DE', clampOutOfRange: false }
+    );
+    assert.equal(legacyPreserved.grade, 28);
+
+    const clampedDe = sanitizeAssignmentItem(
+      { id: 'a2', courseName: 'Info 1', type: 'Exam', dueDate: '2026-06-01', grade: 28 },
+      { gradingSystem: 'DE', clampOutOfRange: true }
+    );
+    assert.equal(clampedDe.grade, 5);
+
+    const usLetter = sanitizeAssignmentItem(
+      { id: 'a3', courseName: 'CS 101', type: 'Exam', dueDate: '2026-06-01', grade: 'A-' },
+      { gradingSystem: 'US', clampOutOfRange: false }
+    );
+    assert.equal(usLetter.grade, 3.7);
+  });
+
+  it('allowlists country and customGrading in migrationService.js and firestore.rules while keeping friendProfiles grade-free', () => {
+    const migSrc = fs.readFileSync(path.join(repoRoot, 'src/lib/migrationService.js'), 'utf8');
+    assert.ok(migSrc.includes("'country'"), 'migrationService must allow country');
+    assert.ok(migSrc.includes("'customGrading'"), 'migrationService must allow customGrading');
+
+    const rulesContent = fs.readFileSync(path.join(repoRoot, 'firestore.rules'), 'utf8');
+    assert.match(rulesContent, /'country'/);
+    assert.match(rulesContent, /'customGrading'/);
+    const friendProfileMatch = rulesContent.match(/function isValidFriendProfilePayload[\s\S]*?\n\s*\}/);
+    assert.ok(friendProfileMatch);
+    assert.equal(friendProfileMatch[0].includes('customGrading'), false);
+    assert.equal(friendProfileMatch[0].includes('grades'), false);
+  });
+});
+
 

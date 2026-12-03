@@ -16,6 +16,8 @@ rules_version = '2';
 //   - studentId: string (optional, <= 64 chars) - university matricola / ID
 //   - authProvider: string (optional, <= 32 chars) - 'email'
 //   - emailVerified: bool (optional) - whether email was verified
+//   - country: string (optional, <= 16 chars)
+//   - customGrading: map|null (optional, <= 10 keys)
 //   - degreeLevel: string (optional, <= 64 chars)
 //   - degreeName: string (optional, <= 160 chars)
 //   - degreeType: string (optional, <= 64 chars)
@@ -243,10 +245,35 @@ service cloud.firestore {
     // Domain Validators
     // ===============================================================
 
+    function isValidCustomGrading(cg) {
+      let allowedKeys = [
+        'countryName', 'direction', 'min', 'max',
+        'passing', 'isPercentage', 'creditLabel', 'midtermLabel'
+      ];
+      return cg is map &&
+             cg.keys().size() <= 10 &&
+             cg.keys().hasOnly(allowedKeys) &&
+             isValidOptionalString(cg, 'countryName', 60) &&
+             (!('direction' in cg) || (cg.direction is string && cg.direction in ['asc', 'desc'])) &&
+             isValidOptionalNumber(cg, 'min', 0, 999) &&
+             isValidOptionalNumber(cg, 'max', 1, 1000) &&
+             isValidOptionalNumber(cg, 'passing', 0, 1000) &&
+             isValidOptionalBool(cg, 'isPercentage') &&
+             isValidOptionalString(cg, 'creditLabel', 24) &&
+             isValidOptionalString(cg, 'midtermLabel', 32) &&
+             (!('min' in cg && cg.min is number && 'max' in cg && cg.max is number) ||
+              cg.max > cg.min) &&
+             (!('passing' in cg && cg.passing is number && 'min' in cg && cg.min is number) ||
+              cg.passing >= cg.min) &&
+             (!('passing' in cg && cg.passing is number && 'max' in cg && cg.max is number) ||
+              cg.passing <= cg.max);
+    }
+
     function isValidUserPayload(data, userId) {
       let allowedKeys = [
         'uid', 'authUid', 'email', 'name', 'studentId',
-        'authProvider', 'emailVerified', 'degreeLevel', 'degreeName',
+        'authProvider', 'emailVerified', 'country', 'customGrading',
+        'degreeLevel', 'degreeName',
         'degreeType', 'totalTargetCFU', 'enrolledYear', 'academicYear',
         'institution', 'status', 'currentSession', 'weeklyGoalHours',
         'avatarUrl', 'logoUrl', 'thesisPointsExpected', 'courses',
@@ -267,6 +294,8 @@ service cloud.firestore {
              isValidOptionalString(data, 'studentId', 64) &&
              isValidOptionalString(data, 'authProvider', 32) &&
              isValidOptionalBool(data, 'emailVerified') &&
+             isValidOptionalString(data, 'country', 16) &&
+             (!('customGrading' in data) || data.customGrading == null || isValidCustomGrading(data.customGrading)) &&
              isValidOptionalString(data, 'degreeLevel', 64) &&
              isValidOptionalString(data, 'degreeName', 160) &&
              isValidOptionalString(data, 'degreeType', 64) &&
